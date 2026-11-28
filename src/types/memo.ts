@@ -175,8 +175,16 @@ export interface BranchProposalData {
   section7CollateralNote: string;
   section7CollateralSchedules: string[];
   section7ValuationRows: Section7ValuationRow[];
+  section7ValuationDates?: {
+    origBranchDate?: string;
+    origSurvDate?: string;
+    presBranchDate?: string;
+    presSurvDate?: string;
+    presAvDate?: string;
+  };
   section7CoveragePct: string;
   section7Others: string;
+  section7OthersItems?: string[];
   section8SourceOfRepayment: string;
   section9Rows: Section9Row[];
   section10Particulars: Section10Particulars;
@@ -538,7 +546,15 @@ export interface AiPreviewSyncResult {
       presAvMv: string;
       presAvFsv: string;
     }>;
+    valuationHeaderDates?: {
+      origBranchDate?: string;
+      origSurvDate?: string;
+      presBranchDate?: string;
+      presSurvDate?: string;
+      presAvDate?: string;
+    };
     coveragePct?: string;
+    othersItems?: string[];
   };
   templateBindings: AiTemplateBinding[];
   extraPreviewSections: Array<{ heading: string; content: string }>;

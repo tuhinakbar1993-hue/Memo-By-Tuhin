@@ -1430,11 +1430,11 @@ export function buildICMemoCoreBlocks(
                       tableHeader: true,
                       cantSplit: true,
                       children: [
-                        simpleCell('By Branch\non………..', { bold: true, size: SZ_SMALL, columnSpan: 2, widthTwips: sec7ValCols[1] + sec7ValCols[2], align: AlignmentType.CENTER, marginTB: 14 }),
-                        simpleCell('Surveyor\non……………..', { bold: true, size: SZ_SMALL, columnSpan: 2, widthTwips: sec7ValCols[3] + sec7ValCols[4], align: AlignmentType.CENTER, marginTB: 14 }),
-                        simpleCell('By Branch\non……………. ', { bold: true, size: SZ_SMALL, columnSpan: 2, widthTwips: sec7ValCols[5] + sec7ValCols[6], align: AlignmentType.CENTER, marginTB: 14 }),
-                        simpleCell('Surveyor\non………….', { bold: true, size: SZ_SMALL, columnSpan: 2, widthTwips: sec7ValCols[7] + sec7ValCols[8], align: AlignmentType.CENTER, marginTB: 14 }),
-                        simpleCell('By AV Cell\non……………', { bold: true, size: SZ_SMALL, columnSpan: 2, widthTwips: sec7ValCols[9] + sec7ValCols[10], align: AlignmentType.CENTER, marginTB: 14 }),
+                        simpleCell(bp?.section7ValuationDates?.origBranchDate ? `By Branch\non ${bp.section7ValuationDates.origBranchDate}` : 'By Branch\non………..', { bold: true, size: SZ_SMALL, columnSpan: 2, widthTwips: sec7ValCols[1] + sec7ValCols[2], align: AlignmentType.CENTER, marginTB: 14 }),
+                        simpleCell(bp?.section7ValuationDates?.origSurvDate ? `Surveyor\non ${bp.section7ValuationDates.origSurvDate}` : 'Surveyor\non……………..', { bold: true, size: SZ_SMALL, columnSpan: 2, widthTwips: sec7ValCols[3] + sec7ValCols[4], align: AlignmentType.CENTER, marginTB: 14 }),
+                        simpleCell(bp?.section7ValuationDates?.presBranchDate ? `By Branch\non ${bp.section7ValuationDates.presBranchDate}` : 'By Branch\non……………. ', { bold: true, size: SZ_SMALL, columnSpan: 2, widthTwips: sec7ValCols[5] + sec7ValCols[6], align: AlignmentType.CENTER, marginTB: 14 }),
+                        simpleCell(bp?.section7ValuationDates?.presSurvDate ? `Surveyor\non ${bp.section7ValuationDates.presSurvDate}` : 'Surveyor\non………….', { bold: true, size: SZ_SMALL, columnSpan: 2, widthTwips: sec7ValCols[7] + sec7ValCols[8], align: AlignmentType.CENTER, marginTB: 14 }),
+                        simpleCell(bp?.section7ValuationDates?.presAvDate ? `By AV Cell\non ${bp.section7ValuationDates.presAvDate}` : 'By AV Cell\non……………', { bold: true, size: SZ_SMALL, columnSpan: 2, widthTwips: sec7ValCols[9] + sec7ValCols[10], align: AlignmentType.CENTER, marginTB: 14 }),
                       ],
                     }),
                     new TableRow({
@@ -1505,8 +1505,14 @@ export function buildICMemoCoreBlocks(
     ...(memo.sec7OthersNote
       ? memo.sec7OthersNote
           .split('\n')
-          .filter((l) => l.trim())
-          .map((line) => p([txt(line.trim(), { size: SZ_BODY })], { indentLeft: 360, before: 8, after: 8 }))
+          .map((l) => l.trim())
+          .filter(
+            (l) =>
+              Boolean(l) &&
+              !/^a\.\s*Usual\s+Charge\s+documents\.?$/i.test(l) &&
+              !/^b\.\s*Acceptance\s+of\s+Branch\s+Sanction\s+by\s+the\s+Client\.?$/i.test(l)
+          )
+          .map((line) => p([txt(line, { size: SZ_BODY })], { indentLeft: 360, before: 8, after: 8 }))
       : [])
   );
 

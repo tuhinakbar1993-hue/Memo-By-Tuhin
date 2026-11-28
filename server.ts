@@ -2854,7 +2854,7 @@ ${JSON.stringify(context, null, 2)}`;
         return;
       }
 
-      const templateSlots = Array.isArray(body.templateSlots) ? body.templateSlots.slice(0, 420) : [];
+      const templateSlots = Array.isArray(body.templateSlots) ? body.templateSlots.slice(0, 700) : [];
       const hasCustomTemplate = Boolean(body.hasCustomTemplate && templateSlots.length > 0);
       const compactMemoStr = JSON.stringify(body.currentMemo ?? {});
       const compactSlotsStr = hasCustomTemplate ? JSON.stringify(templateSlots) : '[]';
@@ -2890,7 +2890,7 @@ ${JSON.stringify(context, null, 2)}`;
               sec14IccdRecommendation: strField('Recommendation of ICCD text shown in preview, or "" if absent.'),
               samdObservation: strField('Section 14 Observation and Recommendation of SAMD text shown in preview, or "" if absent.'),
               sec2NonFundedNote: strField('Section 2 Non-Funded remarks text shown in preview, or "" if absent.'),
-              sec7OthersNote: strField('Section 7(c)/(iii) Others extra note text shown in preview, or "" if absent.'),
+              sec7OthersNote: strField('Additional lines under Section 7(iii) Others beyond standard a. and b., or "" if none.'),
               previousBoardDecisions: strField('Previous Board Decision(s) text shown in preview, or "" if absent.'),
             },
             required: [
@@ -2908,23 +2908,23 @@ ${JSON.stringify(context, null, 2)}`;
           sec7Updates: {
             type: Type.OBJECT,
             properties: {
-              primaryNote: strField('Note next to 7(i) Primary:, or "".'),
+              primaryNote: strField('Exact inline text beside 7(i) Primary: in preview, or "".'),
               primaryRows: {
                 type: Type.ARRAY,
                 items: {
                   type: Type.OBJECT,
                   properties: {
-                    particulars: strField('Primary security particulars row text'),
-                    value: strField('Primary security value column text'),
+                    particulars: strField('Exact Primary security particulars cell text including dates (e.g. "i) Hypothecation of Stock as on ...")'),
+                    value: strField('Exact Primary security Value column text shown in preview (or "" if blank)'),
                   },
                   required: ['particulars', 'value'],
                 },
               },
-              primaryTotal: strField('Total value of primary security shown in preview, or "".'),
-              collateralNote: strField('Inline note next to 7(ii) Collateral: (e.g. "Nil" if none, or "" when collateral schedules/valuation exist).'),
+              primaryTotal: strField('Exact Total value of primary security shown in preview, or "".'),
+              collateralNote: strField('Exact inline note next to 7(ii) Collateral: (e.g. "Nil"/"N/A" if none, or "" when schedules/valuation exist).'),
               collateralSchedules: {
                 type: Type.ARRAY,
-                items: strField('Exact Schedule-01, Schedule-02, ... description line displayed under 7(ii) Collateral.'),
+                items: strField('Every exact property schedule/deed/particulars/description line displayed under 7(ii) Collateral verbatim.'),
               },
               valuationRows: {
                 type: Type.ARRAY,
@@ -2958,7 +2958,22 @@ ${JSON.stringify(context, null, 2)}`;
                   ],
                 },
               },
-              coveragePct: strField('Percentage value shown in "Outstanding to Lowest Security value Coverage (%): ...", or "".'),
+              valuationHeaderDates: {
+                type: Type.OBJECT,
+                properties: {
+                  origBranchDate: strField('Date shown after "By Branch on" under At the time of allowing investment, or "".'),
+                  origSurvDate: strField('Date shown after "Surveyor on" under At the time of allowing investment, or "".'),
+                  presBranchDate: strField('Date shown after "By Branch on" under At present, or "".'),
+                  presSurvDate: strField('Date shown after "Surveyor on" under At present, or "".'),
+                  presAvDate: strField('Date shown after "By AV Cell on" under At present, or "".'),
+                },
+                required: ['origBranchDate', 'origSurvDate', 'presBranchDate', 'presSurvDate', 'presAvDate'],
+              },
+              coveragePct: strField('Exact percentage value shown in "Outstanding to Lowest Security value Coverage (%): ...", or "".'),
+              othersItems: {
+                type: Type.ARRAY,
+                items: strField('Exact line items displayed under 7(iii) Others:, e.g. "a. Usual Charge documents.", "b. Acceptance of Branch Sanction by the Client.", etc.'),
+              },
             },
             required: [
               'primaryNote',
@@ -2967,7 +2982,9 @@ ${JSON.stringify(context, null, 2)}`;
               'collateralNote',
               'collateralSchedules',
               'valuationRows',
+              'valuationHeaderDates',
               'coveragePct',
+              'othersItems',
             ],
           },
           templateBindings: {
@@ -3006,7 +3023,7 @@ ${JSON.stringify(context, null, 2)}`;
       };
 
       const systemInstruction =
-        'You are a precision banking document synchronization engine. Map every value displayed in the IC Memo Preview accurately onto canonical memo fields (including Section 7 Primary & Collateral schedules, valuation rows, and coverage %) and Word template slots without omitting figures, changing meaning, or fabricating unstated data. Never create or populate "Contents of the Client\'s Prayer".';
+        'You are a precision banking document synchronization engine. Map 100% of every section and value displayed in the IC Memo Preview — especially Section 7: Security ((i) Primary rows, dates, values & total; (ii) Collateral note, ALL property schedules & particulars, ALL 11-column valuation rows & dates, and coverage %; (iii) Others items) — accurately onto canonical memo fields and Word template slots without omitting, truncating, duplicating, misplacing, or fabricating any information. Never create or populate "Contents of the Client\'s Prayer".';
 
       const syncPrompt = `Reconcile and synchronize 100% of what is displayed in the IC Memo Preview screen into the structured export payload.
 
@@ -3018,7 +3035,7 @@ ${previewText.slice(0, 60000)}
 
 ${
   hasCustomTemplate
-    ? `UPLOADED CUSTOM .DOCX TEMPLATE SLOTS (populate all matching blank/unpopulated/out-of-sync slots while keeping existing template labels intact):
+    ? `UPLOADED CUSTOM .DOCX TEMPLATE SLOTS (populate all matching blank/unpopulated/out-of-sync slots while strictly preserving original template labels, columns, and formatting):
 ${compactSlotsStr}`
     : 'NO CUSTOM TEMPLATE ACTIVE (built-in official IC Memo layout will be exported).'
 }
@@ -3026,10 +3043,13 @@ ${compactSlotsStr}`
 INSTRUCTIONS:
 1. placeholderUpdates: Check every displayed value in the IC Memo Preview against CURRENT RESOLVED MEMO STATE placeholders (#1#..#69#). Return entries ONLY for fields whose visible value differs or is missing (never emit unresolved token strings like "#4#").
 2. narrativeUpdates: Return exact visible text from the IC Memo Preview for each narrative field that has non-empty content in the preview.
-3. sec7Updates: Mirror 100% of Section "7. Security" displayed in the IC Memo Preview — especially "(i) Primary" rows/total and "(ii) Collateral" (collateralNote, ALL Schedule-01/Schedule-02/... lines in collateralSchedules, ALL rows including Grand Total of the 11-column valuation table in valuationRows, and coveragePct). Never invent or drop any Collateral schedule or valuation figure.
+3. sec7Updates: Reproduce 100% of Section "7. Security" displayed in the IC Memo Preview with zero omissions:
+   - (i) Primary: extract primaryNote, EVERY row in primaryRows keeping exact particulars and dates (i) Hypothecation of Stock as on ..., ii) Hypothecation of Machinery, iii) Assignment of Bills against Work Order, iv) Margin held against existing LC & BG liability as on ...) and exact Value cell text, plus primaryTotal ("Total value of primary security").
+   - (ii) Collateral: extract collateralNote, EVERY collateral description/schedule/particulars/owner/deed/property line in collateralSchedules verbatim, EVERY row (including Grand Total) across all 11 columns in valuationRows, any actual valuation header dates (not placeholder dots) in valuationHeaderDates, and exact coveragePct. Never omit, summarize, or drop any schedule line or valuation figure.
+   - (iii) Others: extract ALL visible lines under "(iii) Others:" into othersItems (e.g. "a. Usual Charge documents.", "b. Acceptance of Branch Sanction by the Client.", plus any extra items).
 4. templateBindings: ${
         hasCustomTemplate
-          ? 'Map every value from LIVE IC MEMO PREVIEW (including Section 7 Collateral schedules, valuation cells, and coverage %) onto its corresponding slotId in templateSlots using replace_cell for table_cell slots, append_after_colon for headings with ":", or replace_paragraph for blank target paragraphs below a heading. Never modify Key Points left/middle label columns or Table of Contents lines.'
+          ? 'Map every value from LIVE IC MEMO PREVIEW (including all Section 7 (i) Primary rows/total/dates, (ii) Collateral note/schedules/valuation cells/coverage %, and (iii) Others lines) onto its corresponding slotId in templateSlots using replace_cell for table_cell slots, append_after_colon for headings with ":", or replace_paragraph for target paragraphs below a heading. Never modify Key Points left/middle label columns or Table of Contents lines.'
           : 'Return [].'
       }
 5. extraPreviewSections: List any custom/extra sections added beyond standard IC Memo sections (Sections 1-16, Key Points, Closing, Signatories); otherwise [].`;
@@ -3046,7 +3066,7 @@ INSTRUCTIONS:
             },
           }),
         undefined,
-        'gemini-3.1-flash-lite'
+        'gemini-4-hydrogen'
       );
 
       const rawText = (response.text ?? '{}').trim();

@@ -1327,15 +1327,22 @@ function buildNativeCollateralValuationTableXml(
       true
     )
   );
+  const vd = bp.section7ValuationDates;
+  const origBranchHdr = vd?.origBranchDate ? `By Branch\non ${vd.origBranchDate}` : 'By Branch\non………..';
+  const origSurvHdr = vd?.origSurvDate ? `Surveyor\non ${vd.origSurvDate}` : 'Surveyor\non……………..';
+  const presBranchHdr = vd?.presBranchDate ? `By Branch\non ${vd.presBranchDate}` : 'By Branch\non……………. ';
+  const presSurvHdr = vd?.presSurvDate ? `Surveyor\non ${vd.presSurvDate}` : 'Surveyor\non………….';
+  const presAvHdr = vd?.presAvDate ? `By AV Cell\non ${vd.presAvDate}` : 'By AV Cell\non……………';
+
   tbl.appendChild(
     makeRow(
       [
         makeCell('', { widthTwips: colWidths[0], vMerge: 'continue' }),
-        makeCell('By Branch\non………..', { widthTwips: sumCols(1, 3), bold: true, center: true, gridSpan: 2 }),
-        makeCell('Surveyor\non……………..', { widthTwips: sumCols(3, 5), bold: true, center: true, gridSpan: 2 }),
-        makeCell('By Branch\non……………. ', { widthTwips: sumCols(5, 7), bold: true, center: true, gridSpan: 2 }),
-        makeCell('Surveyor\non………….', { widthTwips: sumCols(7, 9), bold: true, center: true, gridSpan: 2 }),
-        makeCell('By AV Cell\non……………', { widthTwips: sumCols(9, 11), bold: true, center: true, gridSpan: 2 }),
+        makeCell(origBranchHdr, { widthTwips: sumCols(1, 3), bold: true, center: true, gridSpan: 2 }),
+        makeCell(origSurvHdr, { widthTwips: sumCols(3, 5), bold: true, center: true, gridSpan: 2 }),
+        makeCell(presBranchHdr, { widthTwips: sumCols(5, 7), bold: true, center: true, gridSpan: 2 }),
+        makeCell(presSurvHdr, { widthTwips: sumCols(7, 9), bold: true, center: true, gridSpan: 2 }),
+        makeCell(presAvHdr, { widthTwips: sumCols(9, 11), bold: true, center: true, gridSpan: 2 }),
       ],
       true
     )
@@ -1397,19 +1404,66 @@ function buildNativeCollateralValuationTableXml(
   return tbl;
 }
 
-function setRowCellsBold(xmlDoc: Document, tr: Element) {
+function setRowCellsBoldState(xmlDoc: Document, tr: Element, bold: boolean) {
   const tcs = directChildren(tr, 'tc');
   for (const tc of tcs) {
     for (const rEl of Array.from(tc.getElementsByTagNameNS(W_NS, 'r'))) {
       let rPr = directChildren(rEl, 'rPr')[0] ?? null;
-      if (!rPr) {
-        rPr = xmlDoc.createElementNS(W_NS, 'w:rPr');
-        rEl.insertBefore(rPr, rEl.firstChild);
-      }
-      if (!directChildren(rPr, 'b')[0]) {
-        rPr.insertBefore(xmlDoc.createElementNS(W_NS, 'w:b'), rPr.firstChild);
+      if (bold) {
+        if (!rPr) {
+          rPr = xmlDoc.createElementNS(W_NS, 'w:rPr');
+          rEl.insertBefore(rPr, rEl.firstChild);
+        }
+        if (!directChildren(rPr, 'b')[0]) {
+          rPr.insertBefore(xmlDoc.createElementNS(W_NS, 'w:b'), rPr.firstChild);
+        }
+      } else if (rPr) {
+        for (const tag of ['b', 'bCs']) {
+          const bEl = directChildren(rPr, tag)[0];
+          if (bEl) rPr.removeChild(bEl);
+        }
       }
     }
+  }
+}
+
+function applyValuationHeaderDatesToTable(
+  xmlDoc: Document,
+  trs: Element[],
+  hdrEndIdx: number,
+  bp: BranchProposalData | null,
+  touchedElements: Set<Element>
+) {
+  const vd = bp?.section7ValuationDates;
+  if (!vd) return;
+  const slots = [
+    { match: /By\s+Branch/i, val: vd.origBranchDate?.trim() || '' },
+    { match: /Surveyor/i, val: vd.origSurvDate?.trim() || '' },
+    { match: /By\s+Branch/i, val: vd.presBranchDate?.trim() || '' },
+    { match: /Surveyor/i, val: vd.presSurvDate?.trim() || '' },
+    { match: /By\s+AV\s+Cell/i, val: vd.presAvDate?.trim() || '' },
+  ];
+  for (let rIdx = 0; rIdx < Math.min(hdrEndIdx, trs.length); rIdx++) {
+    const tcs = directChildren(trs[rIdx], 'tc');
+    const rowJoined = tcs.map((tc) => getCellPlainText(tc)).join(' ');
+    if (!/By\s+Branch/i.test(rowJoined) || !/Surveyor/i.test(rowJoined)) continue;
+    let slotCursor = 0;
+    for (const tc of tcs) {
+      const txt = getCellPlainText(tc).trim();
+      if (!txt || /^Schedule$/i.test(txt)) continue;
+      if (slotCursor < slots.length && slots[slotCursor].match.test(txt)) {
+        const dt = slots[slotCursor].val;
+        if (dt) {
+          const updated = txt.replace(/(\bon\s*)([^\r\n]*)/i, `$1${dt}`);
+          if (updated !== txt) {
+            setCellTextPreservingFormat(xmlDoc, tc, updated);
+            touchedElements.add(tc);
+          }
+        }
+        slotCursor++;
+      }
+    }
+    break;
   }
 }
 
@@ -1423,13 +1477,14 @@ function applyStructuralPopulations(
   memo: ResolvedICMemo,
   replacedTokensMap: Map<Element, Set<string>>,
   stageMemo?: ResolvedStageMemo | null
-) {
+): Set<Element> {
+  const touchedElements = new Set<Element>();
   const ph = memo.placeholders;
   const bp = memo.branchProposal;
   const clientName = nonEmpty(bp?.section10Particulars?.nameOfClient) || nonEmpty(ph['#2#']);
 
   const bodyEl = firstDescendant(xmlDoc.documentElement, 'body');
-  if (!bodyEl) return;
+  if (!bodyEl) return touchedElements;
 
   let collateralHeadingPara: Element | null = null;
   let collateralInsertAfterAnchor: Element | null = null;
@@ -1517,8 +1572,44 @@ function applyStructuralPopulations(
       sec7HeadingPara = pEl;
       continue;
     }
-    if (/^(?:\(\s*(?:a|i)\s*\)|(?:a|i)[.)])\s*Primary\s*:?/i.test(normText) && nonEmpty(bp?.section7PrimaryNote)) {
-      setParagraphValueAfterColon(xmlDoc, pEl, bp!.section7PrimaryNote);
+    if (
+      /^(?:\(\s*(?:a|i)\s*\)|(?:a|i)[.)])\s*Primary(?:\s+Security)?\s*:?/i.test(normText) &&
+      !/\.{3,}\s*\d+$/.test(normText)
+    ) {
+      const parentTc = pEl.parentElement?.localName === 'tc' ? pEl.parentElement : null;
+      const parentTr = parentTc?.parentElement?.localName === 'tr' ? parentTc.parentElement : null;
+      const rowCells = parentTr ? directChildren(parentTr, 'tc') : [];
+      const hasPrimaryRowValues = (bp?.section7PrimaryRows ?? []).some((r) => nonEmpty(r.value));
+
+      if (parentTc && parentTr && rowCells.length >= 2) {
+        const tcIdx = rowCells.indexOf(parentTc);
+        let valIdx = tcIdx + 1;
+        if (valIdx < rowCells.length && getCellPlainText(rowCells[valIdx]).trim() === ':') {
+          valIdx += 1;
+        }
+        if (valIdx < rowCells.length) {
+          if (nonEmpty(bp?.section7PrimaryNote)) {
+            setCellTextPreservingFormat(xmlDoc, rowCells[valIdx], bp!.section7PrimaryNote);
+            touchedElements.add(rowCells[valIdx]);
+          } else if (bp !== null && (hasPrimaryRowValues || nonEmpty(bp.section7PrimaryTotal))) {
+            const cellTxt = getCellPlainText(rowCells[valIdx]).trim();
+            if (/^(?:N\/A|Nil|Not\s+Applicable|None|\[.*\]|\.+)$/i.test(cellTxt)) {
+              setCellTextPreservingFormat(xmlDoc, rowCells[valIdx], '');
+              touchedElements.add(rowCells[valIdx]);
+            }
+          }
+        }
+      } else if (nonEmpty(bp?.section7PrimaryNote)) {
+        setParagraphValueAfterColon(xmlDoc, pEl, bp!.section7PrimaryNote);
+        touchedElements.add(pEl);
+      } else if (bp !== null && (hasPrimaryRowValues || nonEmpty(bp.section7PrimaryTotal))) {
+        const colonIdx = text.indexOf(':');
+        const tail = colonIdx !== -1 ? text.slice(colonIdx + 1).trim() : '';
+        if (tail && /^(?:N\/A|Nil|Not\s+Applicable|None|\[.*\]|\.+)$/i.test(tail)) {
+          setParagraphValueAfterColon(xmlDoc, pEl, '');
+          touchedElements.add(pEl);
+        }
+      }
       continue;
     }
     if (
@@ -1548,21 +1639,25 @@ function applyStructuralPopulations(
         if (valIdx < rowCells.length) {
           if (nonEmpty(bp?.section7CollateralNote)) {
             setCellTextPreservingFormat(xmlDoc, rowCells[valIdx], bp!.section7CollateralNote);
+            touchedElements.add(rowCells[valIdx]);
           } else if (hasCollateralDetails) {
             const cellTxt = getCellPlainText(rowCells[valIdx]).trim();
             if (/^(?:N\/A|Nil|Not\s+Applicable|None|\[.*\]|\.+)$/i.test(cellTxt)) {
               setCellTextPreservingFormat(xmlDoc, rowCells[valIdx], '');
+              touchedElements.add(rowCells[valIdx]);
             }
           }
         }
       } else {
         if (nonEmpty(bp?.section7CollateralNote)) {
           setParagraphValueAfterColon(xmlDoc, pEl, bp!.section7CollateralNote);
+          touchedElements.add(pEl);
         } else if (hasCollateralDetails) {
           const colonIdx = text.indexOf(':');
           const tail = colonIdx !== -1 ? text.slice(colonIdx + 1).trim() : '';
           if (tail && /^(?:N\/A|Nil|Not\s+Applicable|None|\[.*\]|\.+)$/i.test(tail)) {
             setParagraphValueAfterColon(xmlDoc, pEl, '');
+            touchedElements.add(pEl);
           }
         }
       }
@@ -1576,9 +1671,26 @@ function applyStructuralPopulations(
           const sTxt = getParagraphPlainText(sp).trim();
           return (
             sTxt !== '' &&
-            /^(?:Schedule[-\s]*\d+|\d+[.)]\s+|\[?Full\s+Schedule\b)/i.test(sTxt)
+            /^(?:Schedule[-\s]*\d+|\d+[.)]\s+|\[?Full\s+Schedule\b|Land\s+measuring|Mortgaged\s+propert)/i.test(sTxt)
           );
         });
+        const tblParent = parentTr?.parentElement?.localName === 'tbl' ? parentTr.parentElement : null;
+        if (nonBoundary.length === 0 && tblParent && parentTr && rowCells.length === 1) {
+          const tblRows = directChildren(tblParent, 'tr');
+          const trIdx = tblRows.indexOf(parentTr);
+          const nextCells = trIdx !== -1 && trIdx + 1 < tblRows.length ? directChildren(tblRows[trIdx + 1], 'tc') : [];
+          if (
+            nextCells.length === 1 &&
+            !isSectionBoundaryText(getCellPlainText(nextCells[0]))
+          ) {
+            setCellTextPreservingFormat(xmlDoc, nextCells[0], cleanSchedules.join('\n'));
+            touchedElements.add(nextCells[0]);
+            const updatedCellPs = directChildren(nextCells[0], 'p');
+            for (const up of updatedCellPs) touchedElements.add(up);
+            collateralInsertAfterAnchor = tblParent;
+            continue;
+          }
+        }
         const targets =
           schedParagraphs.length > 0
             ? schedParagraphs
@@ -1586,7 +1698,9 @@ function applyStructuralPopulations(
               ? nonBoundary.filter((sp) => getParagraphPlainText(sp).trim() !== '')
               : nonBoundary.slice(0, 1);
         const lastSchedEl = populateSubParagraphLines(xmlDoc, pEl, targets, cleanSchedules, '180');
+        for (const t of targets) touchedElements.add(t);
         if (lastSchedEl) {
+          touchedElements.add(lastSchedEl);
           collateralInsertAfterAnchor = lastSchedEl;
         }
       } else {
@@ -1604,21 +1718,91 @@ function applyStructuralPopulations(
       if (!collateralOthersHeadingPara) {
         collateralOthersHeadingPara = pEl;
       }
-      if (nonEmpty(memo.sec7OthersNote)) {
+      touchedElements.add(pEl);
+      const customLines = (memo.sec7OthersNote || '')
+        .replace(/\r\n/g, '\n')
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(
+          (l) =>
+            Boolean(l) &&
+            !/^a\.\s*Usual\s+Charge\s+documents\.?$/i.test(l) &&
+            !/^b\.\s*Acceptance\s+of\s+Branch\s+Sanction\s+by\s+the\s+Client\.?$/i.test(l)
+        );
+      const desiredOthersItems =
+        bp?.section7OthersItems && bp.section7OthersItems.length > 0
+          ? bp.section7OthersItems.map((l) => l.trim()).filter(Boolean)
+          : [
+              'a. Usual Charge documents.',
+              'b. Acceptance of Branch Sanction by the Client.',
+              ...customLines,
+            ];
+
+      const parentTc = pEl.parentElement?.localName === 'tc' ? pEl.parentElement : null;
+      const parentTr = parentTc?.parentElement?.localName === 'tr' ? parentTc.parentElement : null;
+      const rowCells = parentTr ? directChildren(parentTr, 'tc') : [];
+
+      if (parentTc && parentTr && rowCells.length >= 2) {
+        const tcIdx = rowCells.indexOf(parentTc);
+        let valIdx = tcIdx + 1;
+        if (valIdx < rowCells.length && getCellPlainText(rowCells[valIdx]).trim() === ':') {
+          valIdx += 1;
+        }
+        if (valIdx < rowCells.length && !cellReplacedAnyToken(replacedTokensMap, rowCells[valIdx])) {
+          setCellTextPreservingFormat(xmlDoc, rowCells[valIdx], desiredOthersItems.join('\n'));
+          touchedElements.add(rowCells[valIdx]);
+        }
+      } else {
         const subParas = collectContiguousSubParagraphs(pEl);
-        const customLines = memo.sec7OthersNote
-          .replace(/\r\n/g, '\n')
-          .split('\n')
-          .map((l) => l.trim())
-          .filter(Boolean);
-        if (customLines.length > 0) {
+        const hasStdA = subParas.some((sp) =>
+          /^a\.\s*Usual\s+Charge\s+documents\.?$/i.test(getParagraphPlainText(sp).replace(/\s+/g, ' ').trim())
+        );
+        const hasStdB = subParas.some((sp) =>
+          /^b\.\s*Acceptance\s+of\s+Branch\s+Sanction\s+by\s+the\s+Client\.?$/i.test(
+            getParagraphPlainText(sp).replace(/\s+/g, ' ').trim()
+          )
+        );
+        const standardPrefixUnchanged =
+          hasStdA &&
+          hasStdB &&
+          desiredOthersItems.length >= 2 &&
+          /^a\.\s*Usual\s+Charge\s+documents\.?$/i.test(desiredOthersItems[0]) &&
+          /^b\.\s*Acceptance\s+of\s+Branch\s+Sanction\s+by\s+the\s+Client\.?$/i.test(desiredOthersItems[1]);
+
+        if (standardPrefixUnchanged) {
           const lastStandardIdx = subParas.reduce((acc, p, idx) => {
-            const t = getParagraphPlainText(p).trim();
-            return /^(?:a\.\s*Usual Charge|b\.\s*Acceptance of Branch)/i.test(t) ? idx : acc;
+            const t = getParagraphPlainText(p).replace(/\s+/g, ' ').trim();
+            touchedElements.add(p);
+            return /^(?:a\.\s*Usual\s+Charge|b\.\s*Acceptance\s+of\s+Branch)/i.test(t) ? idx : acc;
           }, -1);
+          const extraLines = desiredOthersItems.slice(2);
           const targetSub = subParas.slice(lastStandardIdx + 1);
-          const anchor = lastStandardIdx >= 0 ? subParas[lastStandardIdx] : pEl;
-          populateSubParagraphLines(xmlDoc, anchor, targetSub, customLines, '320');
+          if (extraLines.length > 0) {
+            const anchor = lastStandardIdx >= 0 ? subParas[lastStandardIdx] : pEl;
+            const lastAdded = populateSubParagraphLines(xmlDoc, anchor, targetSub, extraLines, '320');
+            if (lastAdded) touchedElements.add(lastAdded);
+          } else {
+            for (const sp of targetSub) {
+              const t = getParagraphPlainText(sp).trim();
+              if (!t || /^\[.*\]$/.test(t)) {
+                sp.parentNode?.removeChild(sp);
+              }
+            }
+          }
+        } else if (desiredOthersItems.length > 0) {
+          const nonTokenSub = subParas.filter(
+            (sp) =>
+              !paraReplacedAnyOf(replacedTokensMap, sp, [
+                '#sec7OthersNote#',
+                '{{sec7OthersNote}}',
+                '[sec7OthersNote]',
+              ])
+          );
+          if (nonTokenSub.length === subParas.length) {
+            const lastAdded = populateSubParagraphLines(xmlDoc, pEl, subParas, desiredOthersItems, '320');
+            for (const sp of subParas) touchedElements.add(sp);
+            if (lastAdded) touchedElements.add(lastAdded);
+          }
         }
       }
       continue;
@@ -2205,27 +2389,66 @@ function applyStructuralPopulations(
 
     // G6. Section 7 Primary Security Table
     if (/Total value of primary security/i.test(tableText) || (/Hypothecation/i.test(tableText) && /Particulars/i.test(tableText))) {
-      const totalIdx = matrix.findIndex((r) => /Total value of primary security/i.test(r[0]?.text ?? ''));
+      const hdrRow = matrix[0] ?? [];
+      const findPrimCol = (re: RegExp, fallback: number): number => {
+        const idx = hdrRow.findIndex((c) => re.test(c.text));
+        return idx !== -1 ? idx : fallback;
+      };
+      const particularsCol = findPrimCol(/Particulars/i, hdrRow.length >= 3 ? 1 : 0);
+      const valueCol = findPrimCol(/\bValue\b/i, Math.max(0, hdrRow.length - 1));
+      const totalIdx = matrix.findIndex((r) =>
+        r.some((c) => /Total\s+value\s+of\s+primary\s+security/i.test(c.text))
+      );
       const dataEnd = totalIdx !== -1 ? totalIdx : matrix.length;
-      if (bp?.section7PrimaryRows && bp.section7PrimaryRows.length > 0 && dataEnd > 1) {
-        populateTableDataRowsPreservingFormat(
-          xmlDoc,
-          tbl,
-          1,
-          dataEnd,
-          bp.section7PrimaryRows.map((r) => [r.particulars, r.value]),
-          true
-        );
+      const allPrimTrs = directChildren(tbl, 'tr');
+      const existingDataTrs = allPrimTrs.slice(1, dataEnd);
+
+      if (bp?.section7PrimaryRows && bp.section7PrimaryRows.length > 0 && existingDataTrs.length > 0) {
+        const prototypeTr = existingDataTrs[0];
+        let insertAnchor: Element = existingDataTrs[existingDataTrs.length - 1];
+        for (let i = 0; i < bp.section7PrimaryRows.length; i++) {
+          const rowVals = bp.section7PrimaryRows[i];
+          let targetTr: Element;
+          if (i < existingDataTrs.length) {
+            targetTr = existingDataTrs[i];
+          } else {
+            targetTr = prototypeTr.cloneNode(true) as Element;
+            tbl.insertBefore(targetTr, insertAnchor.nextSibling);
+            insertAnchor = targetTr;
+          }
+          const tcs = directChildren(targetTr, 'tc');
+          const pCellIdx = Math.min(particularsCol, tcs.length - 1);
+          const vCellIdx = Math.min(valueCol, tcs.length - 1);
+          if (tcs[pCellIdx] && !cellReplacedAnyToken(replacedTokensMap, tcs[pCellIdx])) {
+            setCellTextPreservingFormat(xmlDoc, tcs[pCellIdx], rowVals.particulars ?? '');
+            touchedElements.add(tcs[pCellIdx]);
+          }
+          if (tcs[vCellIdx] && vCellIdx !== pCellIdx && !cellReplacedAnyToken(replacedTokensMap, tcs[vCellIdx])) {
+            setCellTextPreservingFormat(xmlDoc, tcs[vCellIdx], rowVals.value ?? '');
+            touchedElements.add(tcs[vCellIdx]);
+          }
+        }
+        // Remove extra placeholder data rows beyond preview row count
+        for (let i = bp.section7PrimaryRows.length; i < existingDataTrs.length; i++) {
+          tbl.removeChild(existingDataTrs[i]);
+        }
       }
+
       if (totalIdx !== -1 && bp !== null) {
         const refreshedTrs = directChildren(tbl, 'tr');
         const refreshedTotalTr = refreshedTrs.find((tr) =>
-          /Total value of primary security/i.test(directChildren(tr, 'tc')[0] ? getCellPlainText(directChildren(tr, 'tc')[0]) : '')
+          directChildren(tr, 'tc').some((tc) =>
+            /Total\s+value\s+of\s+primary\s+security/i.test(getCellPlainText(tc))
+          )
         );
         if (refreshedTotalTr) {
           const totalTcs = directChildren(refreshedTotalTr, 'tc');
-          if (totalTcs.length >= 2 && !cellReplacedAnyToken(replacedTokensMap, totalTcs[1])) {
-            setCellTextPreservingFormat(xmlDoc, totalTcs[1], bp.section7PrimaryTotal || '');
+          const totalLabelTc = totalTcs[0];
+          if (totalLabelTc) touchedElements.add(totalLabelTc);
+          const totalValTc = totalTcs.length >= 2 ? totalTcs[totalTcs.length - 1] : null;
+          if (totalValTc && !cellReplacedAnyToken(replacedTokensMap, totalValTc)) {
+            setCellTextPreservingFormat(xmlDoc, totalValTc, bp.section7PrimaryTotal || '');
+            touchedElements.add(totalValTc);
           }
         }
       }
@@ -2245,6 +2468,8 @@ function applyStructuralPopulations(
           r.some((c) => /^FSV$/i.test(c.text.trim()))
       );
       const hdrEndIdx = mvFsvRowIdx !== -1 ? mvFsvRowIdx + 1 : Math.min(4, matrix.length);
+      applyValuationHeaderDatesToTable(xmlDoc, trs, hdrEndIdx, bp, touchedElements);
+
       const covRowIdx = matrix.findIndex(
         (r, idx) =>
           idx >= hdrEndIdx &&
@@ -2254,34 +2479,63 @@ function applyStructuralPopulations(
       const valRows = bp?.section7ValuationRows ?? [];
 
       if (dataEnd > hdrEndIdx) {
-        populateTableDataRowsPreservingFormat(
-          xmlDoc,
-          tbl,
-          hdrEndIdx,
-          dataEnd,
-          valRows.map((v) => [
-            v.schedule,
-            v.origBranchMv,
-            v.origBranchFsv,
-            v.origSurvMv,
-            v.origSurvFsv,
-            v.presBranchMv,
-            v.presBranchFsv,
-            v.presSurvMv,
-            v.presSurvFsv,
-            v.presAvMv,
-            v.presAvFsv,
-          ]),
-          true,
-          true
-        );
+        const allValTrs = directChildren(tbl, 'tr');
+        const existingDataTrs = allValTrs.slice(hdrEndIdx, dataEnd);
+        const isGrandTr = (tr: Element) => {
+          const tcs = directChildren(tr, 'tc');
+          return tcs[0] ? /Grand/i.test(getCellPlainText(tcs[0]).trim()) : false;
+        };
+        const grandTotalTplTr = existingDataTrs.find(isGrandTr) ?? null;
+        const scheduleTplTr = existingDataTrs.find((tr) => !isGrandTr(tr)) ?? existingDataTrs[0];
 
-        const refreshedTrs = directChildren(tbl, 'tr');
-        for (let rIdx = hdrEndIdx; rIdx < refreshedTrs.length; rIdx++) {
-          const tcs = directChildren(refreshedTrs[rIdx], 'tc');
-          const firstCell = tcs[0] ? getCellPlainText(tcs[0]).trim() : '';
-          if (/Grand/i.test(firstCell) && !/Lowest\s+Security\s+value\s+Coverage/i.test(firstCell)) {
-            setRowCellsBold(xmlDoc, refreshedTrs[rIdx]);
+        if (valRows.length === 0) {
+          for (let i = 0; i < existingDataTrs.length; i++) {
+            const tcs = directChildren(existingDataTrs[i], 'tc');
+            if (i === 0) {
+              for (const tc of tcs) {
+                setCellTextPreservingFormat(xmlDoc, tc, '');
+                touchedElements.add(tc);
+              }
+            } else {
+              tbl.removeChild(existingDataTrs[i]);
+            }
+          }
+        } else {
+          let insertAnchor: Element = existingDataTrs[existingDataTrs.length - 1];
+          for (let i = 0; i < valRows.length; i++) {
+            const v = valRows[i];
+            const isGrand = /Grand/i.test(v.schedule) && !/Lowest\s+Security\s+value\s+Coverage/i.test(v.schedule);
+            const vals = [
+              v.schedule,
+              v.origBranchMv,
+              v.origBranchFsv,
+              v.origSurvMv,
+              v.origSurvFsv,
+              v.presBranchMv,
+              v.presBranchFsv,
+              v.presSurvMv,
+              v.presSurvFsv,
+              v.presAvMv,
+              v.presAvFsv,
+            ];
+            let targetTr: Element;
+            if (i < existingDataTrs.length) {
+              targetTr = existingDataTrs[i];
+            } else {
+              const proto = isGrand && grandTotalTplTr ? grandTotalTplTr : scheduleTplTr;
+              targetTr = proto.cloneNode(true) as Element;
+              tbl.insertBefore(targetTr, insertAnchor.nextSibling);
+              insertAnchor = targetTr;
+            }
+            const tcs = directChildren(targetTr, 'tc');
+            for (let c = 0; c < Math.min(tcs.length, vals.length); c++) {
+              setCellTextPreservingFormat(xmlDoc, tcs[c], vals[c] ?? '');
+              touchedElements.add(tcs[c]);
+            }
+            setRowCellsBoldState(xmlDoc, targetTr, isGrand);
+          }
+          for (let i = valRows.length; i < existingDataTrs.length; i++) {
+            tbl.removeChild(existingDataTrs[i]);
           }
         }
       }
@@ -2302,6 +2556,7 @@ function applyStructuralPopulations(
             firstTc,
             `Outstanding to Lowest Security value Coverage (%): ${covDisplay}`
           );
+          touchedElements.add(firstTc);
         }
       }
       continue;
@@ -2592,6 +2847,8 @@ function applyStructuralPopulations(
     ensureHeadingValue(ss.boardMecRecommendation, /(?:Recommendation\s+of\s+(?:the\s+)?Management\s+Executive\s+Committee|Management\s+Executive\s+Committee\s*(?:\(MEC\))?\s+Recommendation)/i, true);
     ensureHeadingValue(ss.sanctionCrossVerifiedSummary, /AI\s+Cross-Verified\s+Facility/i, true);
   }
+
+  return touchedElements;
 }
 
 export async function inspectDocxTemplate(
@@ -2716,6 +2973,10 @@ function buildPartSlotLookup(
     } else if (el.localName === 'tbl') {
       const currentTblIdx = tblIdx++;
       const trs = directChildren(el, 'tr');
+      const tableFlatText = trs
+        .map((tr) => directChildren(tr, 'tc').map((tc) => getCellPlainText(tc).trim()).join(' '))
+        .join(' ');
+      const isKeyPointsTbl = isKeyPointsParticularsTable(tableFlatText);
       const headerRowTexts =
         trs.length > 0 ? directChildren(trs[0], 'tc').map((tc) => getCellPlainText(tc).trim()) : [];
       for (let rIdx = 0; rIdx < trs.length; rIdx++) {
@@ -2725,10 +2986,16 @@ function buildPartSlotLookup(
         if (rIdx === 0 && trs.length > 2 && !tcs.some((tc) => /#\d+#|\{\{|\[\w+\]/.test(getCellPlainText(tc)))) {
           continue;
         }
+        const protectKeyPointsCol3 =
+          isKeyPointsTbl && (/^[abc]\.?$/i.test(rowLabel) || /^[abc]\.\s*\S/i.test(rowLabel));
         for (let cIdx = 0; cIdx < tcs.length; cIdx++) {
           const tc = tcs[cIdx];
           const text = getCellPlainText(tc).trim();
           const slotId = `${partKey}:tbl:${currentTblIdx}:r:${rIdx}:c:${cIdx}`;
+          nodesBySlotId.set(slotId, { kind: 'table_cell', el: tc });
+          // Omit pure ':' separator cells & protected Key Points Col 3 from Gemini slot catalog to save budget
+          if (text === ':') continue;
+          if (protectKeyPointsCol3 && cIdx === 2) continue;
           const colHdr = headerRowTexts[cIdx] || '';
           const ctxParts = [
             rowLabel && cIdx > 0 ? `Row: ${rowLabel.slice(0, 45)}` : '',
@@ -2741,7 +3008,6 @@ function buildPartSlotLookup(
             contextLabel: ctxParts.join(' | ') || `Table ${currentTblIdx + 1} R${rIdx + 1}C${cIdx + 1}`,
             currentText: text.slice(0, 220),
           });
-          nodesBySlotId.set(slotId, { kind: 'table_cell', el: tc });
         }
       }
     }
@@ -2774,10 +3040,36 @@ export async function extractTemplateSlotCatalog(
       const partKey = xp.replace(/^word\//i, '').replace(/\.xml$/i, '');
       const { slots } = buildPartSlotLookup(xmlDoc, partKey);
       allSlots.push(...slots);
-      if (allSlots.length >= 420) break;
     }
 
-    return allSlots.slice(0, 420);
+    const MAX_SLOTS = 700;
+    if (allSlots.length <= MAX_SLOTS) {
+      return allSlots;
+    }
+
+    // Prioritize retaining all Section 7 Security slots if template is exceptionally large
+    const isSec7Slot = (s: TemplateSlotDescriptor) =>
+      /(?:7\.\s*Securit|Primary|Collateral|Hypothecation|Schedule|Assessed|Surveyor|AV Cell|Lowest Security|Coverage|\bMV\b|\bFSV\b|\(iii\)\s*Others|Usual Charge|Acceptance of Branch)/i.test(
+        `${s.contextLabel} ${s.currentText}`
+      );
+    const selected: TemplateSlotDescriptor[] = [];
+    const seenIds = new Set<string>();
+    for (const s of allSlots) {
+      if (isSec7Slot(s)) {
+        selected.push(s);
+        seenIds.add(s.slotId);
+      }
+    }
+    for (const s of allSlots) {
+      if (selected.length >= MAX_SLOTS) break;
+      if (!seenIds.has(s.slotId)) {
+        selected.push(s);
+        seenIds.add(s.slotId);
+      }
+    }
+    const orderIndex = new Map(allSlots.map((s, idx) => [s.slotId, idx]));
+    selected.sort((a, b) => (orderIndex.get(a.slotId) ?? 0) - (orderIndex.get(b.slotId) ?? 0));
+    return selected.slice(0, MAX_SLOTS);
   })();
 
   slotCatalogCache.set(templateBytes, task);
@@ -2789,27 +3081,23 @@ function applyAiTemplateBindingsToDoc(
   partKey: string,
   bindings: AiTemplateBinding[],
   protectedParagraphs: Set<Element>,
-  replacedTokensMap: Map<Element, Set<string>>
+  replacedTokensMap: Map<Element, Set<string>>,
+  preCapturedNodesBySlotId: Map<string, { kind: 'paragraph' | 'table_cell'; el: Element }>,
+  structurallyTouchedElements: Set<Element>
 ) {
   const relevant = bindings.filter(
     (b) => b.slotId && b.slotId.startsWith(`${partKey}:`) && nonEmpty(b.value)
   );
   if (relevant.length === 0) return;
 
-  const { nodesBySlotId } = buildPartSlotLookup(xmlDoc, partKey);
-  const fullDocNorm = normalizeVerifyText(
-    Array.from(xmlDoc.getElementsByTagNameNS(W_NS, 'p'))
-      .map((p) => getParagraphPlainText(p))
-      .join('\n')
-  );
-
   for (const binding of relevant) {
-    const target = nodesBySlotId.get(binding.slotId);
-    if (!target) continue;
+    const target = preCapturedNodesBySlotId.get(binding.slotId);
+    if (!target || !target.el.parentNode) continue;
     const cleanVal = binding.value.trim();
     if (!cleanVal) continue;
 
     if (target.kind === 'table_cell') {
+      if (structurallyTouchedElements.has(target.el)) continue;
       const cellParas = directChildren(target.el, 'p');
       if (cellParas.some((p) => protectedParagraphs.has(p) || (replacedTokensMap.get(p)?.size ?? 0) > 0)) {
         continue;
@@ -2821,13 +3109,21 @@ function applyAiTemplateBindingsToDoc(
     }
 
     const pEl = target.el;
-    if (protectedParagraphs.has(pEl) || (replacedTokensMap.get(pEl)?.size ?? 0) > 0) continue;
+    if (
+      structurallyTouchedElements.has(pEl) ||
+      protectedParagraphs.has(pEl) ||
+      (replacedTokensMap.get(pEl)?.size ?? 0) > 0
+    ) {
+      continue;
+    }
     const existing = getParagraphPlainText(pEl).trim();
-    if (normalizeVerifyText(existing).includes(normalizeVerifyText(cleanVal))) continue;
+    const normExisting = normalizeVerifyText(existing);
+    const normVal = normalizeVerifyText(cleanVal);
+    if (normExisting === normVal || (normVal.length > 12 && normExisting.includes(normVal))) continue;
 
     if (binding.mode === 'append_after_colon' && existing.includes(':')) {
       setParagraphValueAfterColon(xmlDoc, pEl, cleanVal);
-    } else if (binding.mode === 'replace_paragraph' && !fullDocNorm.includes(normalizeVerifyText(cleanVal))) {
+    } else if (binding.mode === 'replace_paragraph') {
       setParagraphTextPreservingStyle(xmlDoc, pEl, cleanVal);
     }
   }
@@ -2865,6 +3161,9 @@ export async function populateDocxTemplate(
     const xmlDoc = parser.parseFromString(origXmlStr, 'application/xml');
     const partKey = xp.replace(/^word\//i, '').replace(/\.xml$/i, '');
 
+    // Capture slot DOM references BEFORE applyStructuralPopulations mutates paragraphs/tables
+    const { nodesBySlotId } = buildPartSlotLookup(xmlDoc, partKey);
+
     const protectedParagraphs =
       xp === 'word/document.xml'
         ? collectKeyPointsThirdColumnParagraphs(xmlDoc)
@@ -2884,12 +3183,21 @@ export async function populateDocxTemplate(
       }
     }
 
+    let structurallyTouchedElements = new Set<Element>();
     if (xp === 'word/document.xml') {
-      applyStructuralPopulations(xmlDoc, memo, replacedTokensMap, stageMemo);
+      structurallyTouchedElements = applyStructuralPopulations(xmlDoc, memo, replacedTokensMap, stageMemo);
     }
 
     if (aiBindings && aiBindings.length > 0) {
-      applyAiTemplateBindingsToDoc(xmlDoc, partKey, aiBindings, protectedParagraphs, replacedTokensMap);
+      applyAiTemplateBindingsToDoc(
+        xmlDoc,
+        partKey,
+        aiBindings,
+        protectedParagraphs,
+        replacedTokensMap,
+        nodesBySlotId,
+        structurallyTouchedElements
+      );
     }
 
     let serialized = serializer.serializeToString(xmlDoc);
@@ -3062,19 +3370,39 @@ export async function verifyPopulatedDocxBlob(
     ['#samdObservation#', '#samd#', '{{samdObservation}}']
   );
 
-  // Verify Section 7 (ii) Collateral schedules, valuation rows, and coverage %
+  // Verify Section 7 (i) Primary, (ii) Collateral, and (iii) Others
   const bp = memo.branchProposal;
+  const sec7PrimaryExpected =
+    checkBuiltIn ||
+    tplParagraphs.some((p) => /(?:\(\s*(?:a|i)\s*\)|(?:a|i)[.)])\s*Primary\b/i.test(p)) ||
+    tplParagraphs.some((p) => /Total\s+value\s+of\s+primary\s+security/i.test(p));
+  if (sec7PrimaryExpected && bp) {
+    if (bp.section7PrimaryNote?.trim() && !containsSnippet(bp.section7PrimaryNote)) {
+      missingLabels.push('7(i) Primary Security Note');
+    }
+    if (bp.section7PrimaryTotal?.trim() && !containsSnippet(bp.section7PrimaryTotal)) {
+      missingLabels.push('7(i) Total Value of Primary Security');
+    }
+    const firstNonEmptyPrimary = (bp.section7PrimaryRows ?? []).find((r) => Boolean(r.value?.trim()));
+    if (firstNonEmptyPrimary && !containsSnippet(firstNonEmptyPrimary.value)) {
+      missingLabels.push('7(i) Primary Security Value');
+    }
+  }
+
   if (hasCollateralSectionData(bp)) {
     const sec7CollateralExpected =
       checkBuiltIn ||
       tplParagraphs.some((p) => /(?:\(\s*(?:b|ii)\s*\)|(?:b|ii)[.)])\s*Collateral\b/i.test(p)) ||
       (bp?.section7ValuationRows?.length ?? 0) > 0;
     if (sec7CollateralExpected) {
-      const firstSched = (bp?.section7CollateralSchedules ?? []).find((s) => s.trim() !== '');
-      if (firstSched && !containsSnippet(firstSched)) {
-        missingLabels.push('7(ii) Collateral Schedule');
+      if (bp?.section7CollateralNote?.trim() && !containsSnippet(bp.section7CollateralNote)) {
+        missingLabels.push('7(ii) Collateral Note');
       }
-      const populatedValRow = (bp?.section7ValuationRows ?? []).find(
+      const nonEmptySchedules = (bp?.section7CollateralSchedules ?? []).filter((s) => s.trim() !== '');
+      if (nonEmptySchedules.some((sched) => !containsSnippet(sched))) {
+        missingLabels.push('7(ii) Collateral Schedules');
+      }
+      const populatedValRows = (bp?.section7ValuationRows ?? []).filter(
         (r) =>
           Boolean(r.origBranchMv?.trim()) ||
           Boolean(r.presBranchMv?.trim()) ||
@@ -3082,21 +3410,39 @@ export async function verifyPopulatedDocxBlob(
           Boolean(r.origBranchFsv?.trim()) ||
           Boolean(r.presAvFsv?.trim())
       );
-      if (populatedValRow) {
-        const sampleVal =
-          populatedValRow.presAvMv?.trim() ||
-          populatedValRow.presBranchMv?.trim() ||
-          populatedValRow.origBranchMv?.trim() ||
-          populatedValRow.origBranchFsv?.trim() ||
-          populatedValRow.presAvFsv?.trim() ||
-          '';
-        if (sampleVal && !containsSnippet(sampleVal)) {
+      if (populatedValRows.length > 0) {
+        const missingValRow = populatedValRows.some((vr) => {
+          const sampleVal =
+            vr.presAvMv?.trim() ||
+            vr.presBranchMv?.trim() ||
+            vr.origBranchMv?.trim() ||
+            vr.origBranchFsv?.trim() ||
+            vr.presAvFsv?.trim() ||
+            '';
+          return Boolean(sampleVal) && !containsSnippet(sampleVal);
+        });
+        if (missingValRow) {
           missingLabels.push('7(ii) Collateral Valuation Table');
         }
       }
       if (bp?.section7CoveragePct?.trim() && !containsSnippet(bp.section7CoveragePct)) {
         missingLabels.push('7(ii) Collateral Coverage (%)');
       }
+    }
+  }
+
+  const sec7OthersExpected =
+    checkBuiltIn ||
+    tplParagraphs.some((p) => /(?:\(\s*(?:c|iii)\s*\)|(?:c|iii)[.)])\s*Others\b/i.test(p));
+  if (sec7OthersExpected) {
+    if (!containsSnippet('Usual Charge documents')) {
+      missingLabels.push('7(iii) Others (Usual Charge documents)');
+    }
+    if (!containsSnippet('Acceptance of Branch Sanction by the Client')) {
+      missingLabels.push('7(iii) Others (Acceptance of Branch Sanction)');
+    }
+    if (memo.sec7OthersNote?.trim() && !containsSnippet(memo.sec7OthersNote)) {
+      missingLabels.push('7(iii) Others Note');
     }
   }
 
@@ -3221,6 +3567,11 @@ export function renderTemplatePreviewBlocks(
       let text = applyPreviewReplacements(block.text || '', allTokenMap);
       if (/^(?:1\.\s*)?Nature of Business\s*:/i.test(text) && nonEmpty(ph['#54#']) && !block.text?.includes('#54#')) {
         text = `1. Nature of Business: ${ph['#54#']}`;
+      } else if (/^(?:\(\s*(?:a|i)\s*\)|(?:a|i)[.)])\s*Primary(?:\s+Security)?\s*:/i.test(text)) {
+        const bp = memo.branchProposal;
+        if (nonEmpty(bp?.section7PrimaryNote)) {
+          text = `(i) Primary: ${bp!.section7PrimaryNote}`;
+        }
       } else if (/^(?:(?:\(\s*(?:b|ii)\s*\)|(?:b|ii)[.)])\s*)?Collateral(?:\s+Security)?\s*:/i.test(text)) {
         const bp = memo.branchProposal;
         const cleanSchedules = (bp?.section7CollateralSchedules ?? []).filter((s) => s.trim() !== '');
@@ -3236,6 +3587,8 @@ export function renderTemplatePreviewBlocks(
           lines.push(...cleanSchedules);
         }
         text = lines.join('\n');
+      } else if (/^(?:\(\s*(?:c|iii)\s*\)|(?:c|iii)[.)])\s*Others\s*:/i.test(text) && nonEmpty(memo.sec7OthersNote)) {
+        text = `${text}\n${memo.sec7OthersNote}`;
       } else if (/^(?:8\.\s*)?Source of Repayment\s*:/i.test(text) && nonEmpty(memo.sourceOfRepayment)) {
         text = `8. Source of Repayment: ${memo.sourceOfRepayment}`;
       } else if (/^(?:(?:12|13)\s*[.)]\s*)?Branch\s+Visit\s+Report\s*:/i.test(text) && nonEmpty(memo.branchVisitReport)) {
@@ -3267,6 +3620,24 @@ export function renderTemplatePreviewBlocks(
       });
     });
     const tableStr = rows.map((r) => r.join(' ')).join(' ');
+    if (
+      (/Total\s+value\s+of\s+primary\s+security/i.test(tableStr) ||
+        (/Hypothecation/i.test(tableStr) && /Particulars/i.test(tableStr))) &&
+      memo.branchProposal &&
+      ((memo.branchProposal.section7PrimaryRows?.length ?? 0) > 0 ||
+        nonEmpty(memo.branchProposal.section7PrimaryTotal)) &&
+      rows.length > 0
+    ) {
+      const headerRow = rows[0];
+      const primRows = (memo.branchProposal.section7PrimaryRows ?? []).map((pr) =>
+        headerRow.length >= 3 ? ['', pr.particulars, pr.value] : [pr.particulars, pr.value]
+      );
+      const totalRow =
+        headerRow.length >= 3
+          ? ['', 'Total value of primary security', memo.branchProposal.section7PrimaryTotal || '']
+          : ['Total value of primary security', memo.branchProposal.section7PrimaryTotal || ''];
+      return { type: 'table', rows: [headerRow, ...primRows, totalRow] };
+    }
     if (
       /Name of the Authority/i.test(tableStr) &&
       /Objection Status/i.test(tableStr) &&
