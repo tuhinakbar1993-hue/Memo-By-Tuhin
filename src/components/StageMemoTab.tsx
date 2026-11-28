@@ -1052,9 +1052,9 @@ export const StageMemoTab: React.FC<StageMemoTabProps> = ({
                   <div className="flex items-center gap-2 flex-wrap">
                     <h4 className="text-xs font-bold text-slate-900">
                       {secKey === 'mecIcRecommendation'
-                        ? '16. Recommendation of the Investment Committee (IC)'
+                        ? '15. Recommendation of the Investment Committee (IC)'
                         : secKey === 'boardMecRecommendation'
-                          ? '17. Management Executive Committee (MEC) Recommendation'
+                          ? '16. Management Executive Committee (MEC) Recommendation'
                           : label}
                     </h4>
                     {isAutoInputBound && (
@@ -1275,7 +1275,7 @@ export const StageMemoTab: React.FC<StageMemoTabProps> = ({
                     colSpan={2}
                     className="border border-dotted border-black px-2 py-1 font-bold leading-snug"
                   >
-                    Subject: The customer proposed for full and final settlement of their liability by allowing waiver of Tk.<PhVal ph={ph} code="#4#" /> along with profit/compensation to be accrued up to the date of full and final settlement as follows:
+                    Subject: The customer proposed for full and final settlement of their liability by allowing waiver of Tk.<PhVal ph={ph} code="#4#" /> Million along with profit/compensation to be accrued up to the date of full and final settlement as follows:
                   </td>
                 </tr>
               </tbody>
@@ -1289,35 +1289,35 @@ export const StageMemoTab: React.FC<StageMemoTabProps> = ({
             {docType === 'mec' && (
               <CarriedICMemoBody
                 memo={ic}
-                insertedAfterSec15={[
+                insertedAfterSec14={[
                   {
-                    sectionNumber: 16,
+                    sectionNumber: 15,
                     heading: 'Recommendation of the Investment Committee (IC)',
                     text: stageMemo.stageSections.mecIcRecommendation,
                   },
                 ]}
-                particularsSectionNumber={17}
-                termsSectionNumber={18}
+                particularsSectionNumber={16}
+                termsSectionNumber={17}
               />
             )}
 
             {docType === 'board' && (
               <CarriedICMemoBody
                 memo={ic}
-                insertedAfterSec15={[
+                insertedAfterSec14={[
                   {
-                    sectionNumber: 16,
+                    sectionNumber: 15,
                     heading: 'Recommendation of the Investment Committee (IC)',
                     text: stageMemo.stageSections.mecIcRecommendation,
                   },
                   {
-                    sectionNumber: 17,
+                    sectionNumber: 16,
                     heading: 'Management Executive Committee (MEC) Recommendation',
                     text: stageMemo.stageSections.boardMecRecommendation,
                   },
                 ]}
-                particularsSectionNumber={18}
-                termsSectionNumber={19}
+                particularsSectionNumber={17}
+                termsSectionNumber={18}
               />
             )}
 

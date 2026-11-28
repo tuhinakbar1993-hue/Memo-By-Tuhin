@@ -30,6 +30,7 @@ export interface PersistedCaseState {
   stageManualEditedSections?: Partial<Record<StageScrutinySectionKey, boolean>>;
   docUploadedFlags?: Partial<Record<DocumentKey, { uploaded: boolean; fileName: string }>>;
   stageSourceUploads?: Partial<Record<StageMemoDocType, StageSourceUploadState>>;
+  icPreviewHtml?: string | null;
 }
 
 function openCaseDb(): Promise<IDBDatabase> {
@@ -77,6 +78,7 @@ export async function saveCentralCaseState(
     stageManualEditedSections: state.stageManualEditedSections,
     docUploadedFlags,
     stageSourceUploads: state.stageSourceUploads,
+    icPreviewHtml: state.icPreviewHtml ?? null,
   };
 
   try {

@@ -396,6 +396,7 @@ export default function App() {
   const [stageSourceUploads, setStageSourceUploads] = useState<
     Record<StageMemoDocType, StageSourceUploadState>
   >(createInitialStageSourceUploads);
+  const [icPreviewHtml, setIcPreviewHtml] = useState<string | null>(null);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [clearingCaseData, setClearingCaseData] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
@@ -410,6 +411,7 @@ export default function App() {
   const stageBatchAbortRef = useRef<AbortController | null>(null);
   const caseDirtyRef = useRef(false);
   const persistTimerRef = useRef<number | null>(null);
+  const flushPreviewHtmlRef = useRef<(() => string | null) | null>(null);
 
   const caseRef = useRef<{
     extractedDocs: ExtractedDocumentsState;
@@ -421,6 +423,7 @@ export default function App() {
     stageAiSections: StageAiSectionsData;
     stageManualEditedSections: Partial<Record<StageScrutinySectionKey, boolean>>;
     stageSourceUploads: Record<StageMemoDocType, StageSourceUploadState>;
+    icPreviewHtml: string | null;
   }>({
     extractedDocs: INITIAL_EXTRACTED_DOCS,
     manualInputs: INITIAL_MANUAL_INPUTS,
@@ -431,6 +434,7 @@ export default function App() {
     stageAiSections: INITIAL_STAGE_AI_SECTIONS,
     stageManualEditedSections: {},
     stageSourceUploads: createInitialStageSourceUploads(),
+    icPreviewHtml: null,
   });
   const docMetasRef = useRef<Record<DocumentKey, DocumentUploadMeta>>(INITIAL_DOC_METAS);
 
@@ -504,6 +508,7 @@ export default function App() {
       stageAiSections,
       stageManualEditedSections,
       stageSourceUploads,
+      icPreviewHtml,
     };
   }, [
     extractedDocs,
@@ -515,6 +520,7 @@ export default function App() {
     stageAiSections,
     stageManualEditedSections,
     stageSourceUploads,
+    icPreviewHtml,
   ]);
 
   useEffect(() => {
@@ -723,6 +729,7 @@ export default function App() {
             : {}),
         },
         stageSourceUploads: hydratedStageUploads,
+        icPreviewHtml: typeof saved.icPreviewHtml === 'string' ? saved.icPreviewHtml : null,
       };
       caseRef.current = hydrated;
       setExtractedDocs(hydrated.extractedDocs);
@@ -734,6 +741,7 @@ export default function App() {
       setStageAiSections(hydrated.stageAiSections);
       setStageManualEditedSections(hydrated.stageManualEditedSections);
       setStageSourceUploads(hydrated.stageSourceUploads);
+      setIcPreviewHtml(hydrated.icPreviewHtml);
 
       if (saved.docUploadedFlags) {
         setDocMetasSync((prev) => {
@@ -1622,6 +1630,14 @@ export default function App() {
     void persistCentralCaseNow(false);
   };
 
+  const handleIcPreviewHtmlChange = (html: string | null) => {
+    caseDirtyRef.current = true;
+    caseRef.current = { ...caseRef.current, icPreviewHtml: html };
+    setIcPreviewHtml(html);
+    setHasPendingChanges(true);
+    void persistCentralCaseNow(false);
+  };
+
   const setStageSourceUploadsSync = (
     updater:
       | Record<StageMemoDocType, StageSourceUploadState>
@@ -1676,6 +1692,7 @@ export default function App() {
         stageAiSections: INITIAL_STAGE_AI_SECTIONS,
         stageManualEditedSections: {},
         stageSourceUploads: freshStageUploads,
+        icPreviewHtml: null,
       };
       caseRef.current = emptyCase;
 
@@ -1689,6 +1706,7 @@ export default function App() {
       setStageAiSections(INITIAL_STAGE_AI_SECTIONS);
       setStageManualEditedSections({});
       setStageSourceUploads(freshStageUploads);
+      setIcPreviewHtml(null);
       setBranchProposalFile(null);
       setScrutinizingSection(null);
       setScrutinizingStageSection(null);
@@ -2549,6 +2567,7 @@ export default function App() {
   };
 
   const handleApplyAllChanges = () => {
+    flushPreviewHtmlRef.current?.();
     void persistCentralCaseNow(true);
     syncAppliedSnapshotFromRef();
     const nowStr = new Date().toLocaleTimeString([], {
@@ -2575,6 +2594,10 @@ export default function App() {
 
   const prepareVerifiedSynchronizedExport = async (docType: MemoDocType) => {
     const activeTemplate = templates[docType];
+    const flushedIcPreviewHtml =
+      docType === 'ic' && !activeTemplate
+        ? (flushPreviewHtmlRef.current?.() ?? caseRef.current.icPreviewHtml ?? null)
+        : null;
 
     // Flush any queued microtask/state updates and persist central case data immediately
     await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
@@ -2596,14 +2619,16 @@ export default function App() {
       docType,
       syncedMemo,
       activeTemplate,
-      syncedStageMemo
+      syncedStageMemo,
+      flushedIcPreviewHtml
     );
     const verification = await verifyPopulatedDocxBlob(
       docxBlob,
       syncedMemo,
       docType,
       activeTemplate,
-      syncedStageMemo
+      syncedStageMemo,
+      { isDirectPreviewEdited: Boolean(flushedIcPreviewHtml) }
     );
     if (!verification.verified) {
       throw new Error(
@@ -2821,6 +2846,9 @@ export default function App() {
             onApplyAllChanges={handleApplyAllChanges}
             hasPendingChanges={hasPendingChanges}
             applySignal={applySignal}
+            icPreviewHtml={icPreviewHtml}
+            onIcPreviewHtmlChange={handleIcPreviewHtmlChange}
+            flushPreviewHtmlRef={flushPreviewHtmlRef}
           />
         )}
 

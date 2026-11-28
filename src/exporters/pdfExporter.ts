@@ -9,6 +9,7 @@ import type {
 } from '../types/memo';
 import { populateDocxTemplate } from './docxTemplateEngine';
 import { generateICMemoDocxBlob } from './icMemoDocx';
+import { generateDocxFromPreviewHtml } from './previewHtmlToDocx';
 import { generateStageMemoDocxBlob } from './stageMemoDocx';
 
 const PX_TO_PT = 72 / 96;
@@ -82,13 +83,13 @@ export async function renderDocxBlobToContainer(
       const txt = (tbl.textContent || '').replace(/\s+/g, ' ');
       return (
         (/Name of the Banks\/NBFIs/i.test(txt) && /CL Status/i.test(txt)) ||
-        (/With respective unit/i.test(txt) && /With Other Bank/i.test(txt)) ||
+        (/(?:With respective unit|With Union Bank Unit)/i.test(txt) && /With Other Bank/i.test(txt)) ||
         (/Type of Case/i.test(txt) && /Case No\./i.test(txt)) ||
         (/Name of the Authority/i.test(txt) && /Objection Status/i.test(txt)) ||
         /Total value of primary security/i.test(txt) ||
         /Value of the mortgaged properties/i.test(txt) ||
         /HO Sanction Reference No\./i.test(txt) ||
-        (/Name of the Directors/i.test(txt) && /Share\s*\(%\)/i.test(txt)) ||
+        (/(?:Name of the Directors|Name of the Proprietor)/i.test(txt) && /Share\s*\(%\)/i.test(txt)) ||
         (/Name of the bank\/NBFIs/i.test(txt) && /Number of Shares/i.test(txt)) ||
         (/Gross Sales/i.test(txt) && /Net Worth/i.test(txt))
       );
@@ -151,13 +152,17 @@ export async function generateSynchronizedDocxBlob(
   docType: MemoDocType,
   memo: ResolvedICMemo,
   activeTemplate: MemoTemplateRecord | null,
-  stageMemo?: ResolvedStageMemo | null
+  stageMemo?: ResolvedStageMemo | null,
+  previewHtml?: string | null
 ): Promise<Blob> {
   if (activeTemplate) {
     return populateDocxTemplate(activeTemplate.bytes, memo, docType, stageMemo);
   }
 
   if (docType === 'ic') {
+    if (previewHtml && previewHtml.trim()) {
+      return generateDocxFromPreviewHtml(previewHtml);
+    }
     return generateICMemoDocxBlob(memo);
   }
 
@@ -311,8 +316,9 @@ export async function generateMemoPdfBlob(
   docType: MemoDocType,
   memo: ResolvedICMemo,
   activeTemplate: MemoTemplateRecord | null,
-  stageMemo?: ResolvedStageMemo | null
+  stageMemo?: ResolvedStageMemo | null,
+  previewHtml?: string | null
 ): Promise<Blob> {
-  const docxBlob = await generateSynchronizedDocxBlob(docType, memo, activeTemplate, stageMemo);
+  const docxBlob = await generateSynchronizedDocxBlob(docType, memo, activeTemplate, stageMemo, previewHtml);
   return generatePdfFromDocxBlob(docxBlob);
 }

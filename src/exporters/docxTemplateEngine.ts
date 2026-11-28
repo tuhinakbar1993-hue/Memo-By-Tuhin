@@ -1298,9 +1298,9 @@ function applyStructuralPopulations(
       continue;
     }
 
-    // 12. Branch Visit Report:
+    // 12/13. Branch Visit Report:
     if (
-      /^(?:12\s*[.)]\s*)?Branch\s+Visit\s+Report\s*:?/i.test(normText) &&
+      /^(?:(?:12|13)\s*[.)]\s*)?Branch\s+Visit\s+Report\s*:?/i.test(normText) &&
       nonEmpty(memo.branchVisitReport) &&
       !paraReplacedAnyOf(replacedTokensMap, pEl, [
         '#branchVisit#',
@@ -1315,8 +1315,8 @@ function applyStructuralPopulations(
       continue;
     }
 
-    // 13. Recommendation of The Branch:
-    if (/^(?:13\.\s*)?Recommendation\s+of\s+(?:the\s+)?Branch\b/i.test(normText)) {
+    // 12/13. Recommendation of The Branch:
+    if (/^(?:(?:12|13)\s*[.)]\s*)?Recommendation\s+of\s+(?:the\s+)?Branch\b/i.test(normText)) {
       // Update Proposal Ref & Date if present in heading line and not already tokenized
       let updated = text;
       if (
@@ -1394,7 +1394,7 @@ function applyStructuralPopulations(
       nonEmpty(ph['#4#']) &&
       !paraReplacedAnyOf(replacedTokensMap, pEl, ['#4#', '#waiverAmount#', '#waiver#'])
     ) {
-      const m = text.match(/waiver\s+of\s+Tk\.?\s*([^\s,]+(?:\s*million)?)/i);
+      const m = text.match(/waiver\s+of\s+Tk\.?\s*([^\s,]+)/i);
       if (m) {
         const start = text.indexOf(m[1], text.toLowerCase().search(/waiver\s+of\s+tk/));
         if (start !== -1) {
@@ -1767,7 +1767,7 @@ function applyStructuralPopulations(
     }
 
     // G3. Section 4 Table (CIB Status)
-    if (/With respective unit/i.test(tableText) && /With Other Bank/i.test(tableText)) {
+    if (/(?:With respective unit|With Union Bank Unit)/i.test(tableText) && /With Other Bank/i.test(tableText)) {
       if (bp?.section4Rows && bp.section4Rows.length > 0) {
         for (const row of matrix) {
           if (row.length < 6) continue;
@@ -1954,22 +1954,19 @@ function applyStructuralPopulations(
     }
 
     // G9. Section 10 Proprietor / Partner / Directors Table
-    if (/Name of the Directors/i.test(tableText) && /Share\s*\(%\)/i.test(tableText)) {
+    if (/(?:Name of the Directors|Name of the Proprietor)/i.test(tableText) && /Share\s*\(%\)/i.test(tableText)) {
       if (bp !== null && matrix.length > 1) {
+        const hasNetWorthCol = /Net\s*worth/i.test(tableText);
         populateTableDataRowsPreservingFormat(
           xmlDoc,
           tbl,
           1,
           matrix.length,
-          (bp.section10Directors || []).map((d) => [
-            d.name,
-            d.age,
-            d.education,
-            d.designation,
-            d.sharePct,
-            d.experience,
-            d.netWorth,
-          ]),
+          (bp.section10Directors || []).map((d) =>
+            hasNetWorthCol
+              ? [d.name, d.age, d.education, d.designation, d.sharePct, d.experience, d.netWorth]
+              : [d.name, d.age, d.education, d.designation, d.sharePct, d.experience]
+          ),
           true,
           true
         );
@@ -2033,7 +2030,7 @@ function applyStructuralPopulations(
           setCellTextPreservingFormat(xmlDoc, val.tc, `Tk. ${ph['#25#']} million as on ${dt}.`);
         } else if (/^Down Payment$/i.test(label) && nonEmpty(ph['#35#'])) {
           const ac = nonEmpty(ph['#36#']) || '#36#';
-          setCellTextPreservingFormat(xmlDoc, val.tc, `Down-payment of Tk. ${ph['#35#']} Million is kept in ${ac} A/C ${ac}`);
+          setCellTextPreservingFormat(xmlDoc, val.tc, `Down-payment of Tk. ${ph['#35#']} Million is kept in A/C ${ac}`);
         } else if (/^Waiver$/i.test(label) && nonEmpty(ph['#4#'])) {
           setCellTextPreservingFormat(xmlDoc, val.tc, `Tk. ${ph['#4#']} million as on ${dt}`);
         } else if (/Settlement\s*\/\s*Exit amount/i.test(label) && nonEmpty(ph['#27#'])) {
@@ -2103,8 +2100,8 @@ function applyStructuralPopulations(
       else if (/^(Settlement\s*Period|Settlement\s*Deadline)$/i.test(label)) trySet(nonEmpty(ph['#28#']));
       else if (/^(?:8\s*[.)]\s*)?Source\s+of\s+Repayment$/i.test(label)) trySet(nonEmpty(memo.sourceOfRepayment));
       else if (/^(?:12\s*[.)]\s*)?Contents\s+of\s+(?:the\s+)?Client[’']?s\s+Prayer$/i.test(label)) trySet(nonEmpty(memo.clientPrayer));
-      else if (/^(?:12\s*[.)]\s*)?Branch\s+Visit\s+Report$/i.test(label)) trySet(nonEmpty(memo.branchVisitReport));
-      else if (/^(?:13\s*[.)]\s*)?Recommendation\s+of\s+(?:the\s+)?Branch$/i.test(label)) trySet(nonEmpty(memo.sec13BranchRecommendation));
+      else if (/^(?:(?:12|13)\s*[.)]\s*)?Branch\s+Visit\s+Report$/i.test(label)) trySet(nonEmpty(memo.branchVisitReport));
+      else if (/^(?:(?:12|13)\s*[.)]\s*)?Recommendation\s+of\s+(?:the\s+)?Branch$/i.test(label)) trySet(nonEmpty(memo.sec13BranchRecommendation));
       else if (/^(?:14\s*[.)]\s*)?Recommendation\s+of\s+(?:Internal\s+Control|IC\s*&?\s*CD|ICCD)/i.test(label)) {
         trySet(nonEmpty(memo.sec14IccdRecommendation));
       } else if (/^(?:(?:14|15)\s*[.)]\s*)?(?:Observations?\s*(?:and|&|\/)\s*Recommendations?\s*of\s*SAMD|SAMD\s*Observations?(?:\s*(?:and|&|\/)\s*Recommendations?)?)$/i.test(label)) {
@@ -2178,12 +2175,12 @@ function applyStructuralPopulations(
   );
   ensureHeadingValue(
     memo.branchVisitReport,
-    /^(?:12\s*[.)]\s*)?Branch\s+Visit\s+Report\s*:?/i,
+    /^(?:(?:12|13)\s*[.)]\s*)?Branch\s+Visit\s+Report\s*:?/i,
     false
   );
   ensureHeadingValue(
     memo.sec13BranchRecommendation,
-    /^(?:13\s*[.)]\s*)?Recommendation\s+of\s+(?:the\s+)?Branch\b/i,
+    /^(?:(?:12|13)\s*[.)]\s*)?Recommendation\s+of\s+(?:the\s+)?Branch\b/i,
     true
   );
   ensureHeadingValue(
@@ -2356,7 +2353,8 @@ export async function verifyPopulatedDocxBlob(
   memo: ResolvedICMemo,
   docType: MemoDocType,
   activeTemplate: MemoTemplateRecord | null,
-  stageMemo?: ResolvedStageMemo | null
+  stageMemo?: ResolvedStageMemo | null,
+  options?: { isDirectPreviewEdited?: boolean }
 ): Promise<{ verified: boolean; missingLabels: string[] }> {
   const zip = await JSZip.loadAsync(docxBlob);
   const parser = new DOMParser();
@@ -2375,6 +2373,14 @@ export async function verifyPopulatedDocxBlob(
     }
   }
   const exportedText = normalizeVerifyText(chunks.join('\n'));
+
+  if (options?.isDirectPreviewEdited) {
+    const hasDocXml = Boolean(zip.file('word/document.xml'));
+    return {
+      verified: hasDocXml && exportedText.length > 0,
+      missingLabels: hasDocXml && exportedText.length > 0 ? [] : ['Edited Preview Content'],
+    };
+  }
 
   const containsSnippet = (val: string): boolean => {
     const firstLine = val
@@ -2453,15 +2459,15 @@ export async function verifyPopulatedDocxBlob(
     ['#clientPrayer#', '#contentsOfClientsPrayer#', '{{clientPrayer}}', '{{contentsOfClientsPrayer}}', '[clientPrayer]']
   );
   checkNarrative(
-    '12. Branch Visit Report',
+    'Branch Visit Report',
     memo.branchVisitReport,
-    /^(?:12\s*[.)]\s*)?Branch\s+Visit\s+Report\s*:?/i,
+    /^(?:(?:12|13)\s*[.)]\s*)?Branch\s+Visit\s+Report\s*:?/i,
     ['#branchVisit#', '#branchVisitReport#', '{{branchVisit}}', '{{branchVisitReport}}', '[branchVisit]', '[branchVisitReport]']
   );
   checkNarrative(
-    '13. Recommendation of The Branch',
+    'Recommendation of The Branch',
     memo.sec13BranchRecommendation,
-    /^(?:13\s*[.)]\s*)?Recommendation\s+of\s+(?:the\s+)?Branch\b/i,
+    /^(?:(?:12|13)\s*[.)]\s*)?Recommendation\s+of\s+(?:the\s+)?Branch\b/i,
     ['#branchRecommendation#', '#sec13BranchRecommendation#', '{{branchRecommendation}}', '{{sec13BranchRecommendation}}']
   );
   checkNarrative(
@@ -2594,9 +2600,11 @@ export function renderTemplatePreviewBlocks(
         text = `8. Source of Repayment: ${memo.sourceOfRepayment}`;
       } else if (/^(?:12\.\s*)?Contents of (?:the )?Client[’']?s Prayer\s*:/i.test(text) && nonEmpty(memo.clientPrayer)) {
         text = `12. Contents of the Client’s Prayer: ${memo.clientPrayer}`;
-      } else if (/^(?:12\.\s*)?Branch Visit Report\s*:/i.test(text) && nonEmpty(memo.branchVisitReport)) {
-        text = `12. Branch Visit Report: ${memo.branchVisitReport}`;
-      } else if (/^(?:13\.\s*)?Recommendation of (?:the )?Branch\s*:/i.test(text) && nonEmpty(memo.sec13BranchRecommendation)) {
+      } else if (/^(?:(?:12|13)\s*[.)]\s*)?Branch\s+Visit\s+Report\s*:/i.test(text) && nonEmpty(memo.branchVisitReport)) {
+        const prefixMatch = text.match(/^(12|13)\s*[.)]\s*/);
+        const num = prefixMatch ? prefixMatch[1] : '13';
+        text = `${num}. Branch Visit Report: ${memo.branchVisitReport}`;
+      } else if (/^(?:(?:12|13)\s*[.)]\s*)?Recommendation\s+of\s+(?:the\s+)?Branch\s*:/i.test(text) && nonEmpty(memo.sec13BranchRecommendation)) {
         text = `${text}\n${memo.sec13BranchRecommendation}`;
       } else if (/^(?:14\.\s*)?Recommendation of (?:Internal Control|IC\s*&?\s*CD|ICCD)/i.test(text) && nonEmpty(memo.sec14IccdRecommendation)) {
         text = `14. Recommendation of Internal Control & Compliance Division: ${memo.sec14IccdRecommendation}`;

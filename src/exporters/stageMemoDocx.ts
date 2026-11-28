@@ -191,20 +191,20 @@ export async function generateStageMemoDocxBlob(stageMemo: ResolvedStageMemo): P
       ])
     );
 
-    // Full retained IC Memo core blocks + Section 16 Recommendation of the Investment Committee (IC)
+    // Full retained IC Memo core blocks + Section 15 Recommendation of the Investment Committee (IC)
     body.push(
       ...buildICMemoCoreBlocks(icMemo, {
         includeClosingBlock: false,
         skipMetadataTable: true,
-        insertedAfterSec15: [
+        insertedAfterSec14: [
           {
-            sectionNumber: 16,
+            sectionNumber: 15,
             heading: 'Recommendation of the Investment Committee (IC)',
             text: stageSections.mecIcRecommendation,
           },
         ],
-        particularsSectionNumber: 17,
-        termsSectionNumber: 18,
+        particularsSectionNumber: 16,
+        termsSectionNumber: 17,
       })
     );
 
@@ -231,20 +231,20 @@ export async function generateStageMemoDocxBlob(stageMemo: ResolvedStageMemo): P
       ...buildICMemoCoreBlocks(icMemo, {
         includeClosingBlock: false,
         skipMetadataTable: true,
-        insertedAfterSec15: [
+        insertedAfterSec14: [
           {
-            sectionNumber: 16,
+            sectionNumber: 15,
             heading: 'Recommendation of the Investment Committee (IC)',
             text: stageSections.mecIcRecommendation,
           },
           {
-            sectionNumber: 17,
+            sectionNumber: 16,
             heading: 'Management Executive Committee (MEC) Recommendation',
             text: stageSections.boardMecRecommendation,
           },
         ],
-        particularsSectionNumber: 18,
-        termsSectionNumber: 19,
+        particularsSectionNumber: 17,
+        termsSectionNumber: 18,
       })
     );
 
