@@ -127,8 +127,12 @@ export function resolveICMemo(
       mergedBp.section5Rows = ai.sec5LegalAction.rows;
     }
     if (ai.sec6AuditCompliance) {
-      mergedBp.section6StatusNote = ai.sec6AuditCompliance.statusNote;
-      mergedBp.section6Rows = ai.sec6AuditCompliance.rows;
+      if (manualEdited.sec6AuditCompliance || ai.sec6AuditCompliance.statusNote.trim()) {
+        mergedBp.section6StatusNote = ai.sec6AuditCompliance.statusNote;
+      }
+      if (manualEdited.sec6AuditCompliance || ai.sec6AuditCompliance.rows.length > 0) {
+        mergedBp.section6Rows = ai.sec6AuditCompliance.rows;
+      }
     }
     if (ai.sec7Security) {
       mergedBp.section7PrimaryNote = ai.sec7Security.primaryNote;

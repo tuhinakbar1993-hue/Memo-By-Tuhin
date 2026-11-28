@@ -270,8 +270,8 @@ Extract:
         prompt: `Scrutinize Section "6. Audit, Compliance and Regulatory Authority Related Status" in the uploaded Branch Proposal.
 Extract:
 - statusNote: Any note next to the Section 6 heading (e.g., "Nil", "N/A", or "").
-- rows: Extract the exact inspection dates, objection status (Yes/No), objections, and branch reply/current position for each authority row in Section 6 (a. IC & CD, b. DBI, Bangladesh Bank, c. DOS, Bangladesh Bank, d. BFIU, Bangladesh Bank, e. BRD, Bangladesh Bank, f. ACC(Anti-Corruption Commission)).
-- Preserve exact values visible in the Branch Proposal image/text. Do NOT fabricate inspection dates or replies.
+- rows: Extract EVERY authority row shown in Section 6 of the Branch Proposal in exact table order, preserving the exact number of rows and all 6 columns (SL, Name of the Authority, Last Inspection / Report Date, Objection Status (Yes/No), Objections (If yes), Branch Reply/ Current Position).
+- Preserve exact source text, inspection dates, objection status, objections, and branch reply/current position. Do NOT add, remove, merge, or fabricate any rows, columns, inspection dates, or replies.
 - summary: A concise formal banking summary of the audit, compliance, and regulatory inspection position in the Branch Proposal (or clearly note if insufficient/unavailable).`,
         schema: {
           type: Type.OBJECT,

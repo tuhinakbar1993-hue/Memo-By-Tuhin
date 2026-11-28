@@ -629,10 +629,10 @@ export const CarriedICMemoBody: React.FC<CarriedICMemoBodyProps> = ({
             <tr>
               <th className="border border-dotted border-black px-1 py-0.5 text-center">SL</th>
               <th className="border border-dotted border-black px-1 py-0.5 text-left">Name of the Authority</th>
-              <th className="border border-dotted border-black px-1 py-0.5 text-center">Last Inspection Date</th>
-              <th className="border border-dotted border-black px-1 py-0.5 text-center">Objection Status</th>
+              <th className="border border-dotted border-black px-1 py-0.5 text-center">Last Inspection / Report Date</th>
+              <th className="border border-dotted border-black px-1 py-0.5 text-center">Objection Status (Yes/No)</th>
               <th className="border border-dotted border-black px-1 py-0.5 text-left">Objections (If yes)</th>
-              <th className="border border-dotted border-black px-1 py-0.5 text-left">Branch Reply / Position</th>
+              <th className="border border-dotted border-black px-1 py-0.5 text-left">Branch Reply/ Current Position</th>
             </tr>
           </thead>
           <tbody>

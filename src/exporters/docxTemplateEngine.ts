@@ -1488,22 +1488,59 @@ function applyStructuralPopulations(
       continue;
     }
 
-    // G5. Section 6 Table (Audit, Compliance)
+    // G5. Section 6 Table (Audit, Compliance — reproduce exact input row count & columns while preserving template formatting)
     if (/Name of the Authority/i.test(tableText) && /Objection Status/i.test(tableText)) {
-      if (bp?.section6Rows && bp.section6Rows.length > 0) {
-        for (const row of matrix) {
-          if (row.length < 6) continue;
-          const auth = row[1].text.trim().toLowerCase();
-          const match = bp.section6Rows.find(
-            (r) =>
-              r.authority.trim().toLowerCase() === auth ||
-              (r.sl && row[0].text.trim().replace(/\.$/, '').toLowerCase() === r.sl.trim().replace(/\.$/, '').toLowerCase())
-          );
-          if (match) {
-            if (!row[2].hasTokens) setCellTextPreservingFormat(xmlDoc, row[2].tc, match.lastInspectionDate);
-            if (!row[3].hasTokens) setCellTextPreservingFormat(xmlDoc, row[3].tc, match.objectionStatus);
-            if (!row[4].hasTokens) setCellTextPreservingFormat(xmlDoc, row[4].tc, match.objections);
-            if (!row[5].hasTokens) setCellTextPreservingFormat(xmlDoc, row[5].tc, match.branchReply);
+      if (bp?.section6Rows && bp.section6Rows.length > 0 && matrix.length > 1) {
+        const hdrRowIdx = matrix.findIndex(
+          (r) => /Authority/i.test(r.map((c) => c.text).join(' ')) && /Objection/i.test(r.map((c) => c.text).join(' '))
+        );
+        const dataStart = hdrRowIdx >= 0 ? hdrRowIdx + 1 : 1;
+        const allTrs = directChildren(tbl, 'tr');
+        const existingDataTrs = allTrs.slice(dataStart);
+        if (existingDataTrs.length > 0) {
+          const prototypeTr = existingDataTrs[0];
+          const hdrCells = hdrRowIdx >= 0 ? matrix[hdrRowIdx] : matrix[0];
+          const findTplCol = (re: RegExp, fallback: number): number => {
+            const idx = hdrCells.findIndex((c) => re.test(c.text));
+            return idx !== -1 ? idx : fallback;
+          };
+          const slCol = findTplCol(/^\s*s\.?\s*l\.?\s*$/i, 0);
+          const authCol = findTplCol(/Authority/i, 1);
+          const inspCol = findTplCol(/Inspection|Report\s*Date/i, 2);
+          const objStatCol = findTplCol(/Objection\s*Status/i, 3);
+          const objsCol = findTplCol(/Objections?\s*\(/i, 4);
+          const replyCol = findTplCol(/Branch\s*Reply|Current\s*Position/i, 5);
+
+          let insertAnchor: Element = existingDataTrs[existingDataTrs.length - 1];
+          for (let i = 0; i < bp.section6Rows.length; i++) {
+            const srcRow = bp.section6Rows[i];
+            let targetTr: Element;
+            if (i < existingDataTrs.length) {
+              targetTr = existingDataTrs[i];
+            } else {
+              targetTr = prototypeTr.cloneNode(true) as Element;
+              tbl.insertBefore(targetTr, insertAnchor.nextSibling);
+              insertAnchor = targetTr;
+            }
+            const tcs = directChildren(targetTr, 'tc');
+            const writeIfNoTokens = (colIdx: number, val: string) => {
+              if (colIdx < 0 || colIdx >= tcs.length) return;
+              const tc = tcs[colIdx];
+              if (!cellReplacedAnyToken(replacedTokensMap, tc)) {
+                setCellTextPreservingFormat(xmlDoc, tc, val);
+              }
+            };
+            writeIfNoTokens(slCol, srcRow.sl);
+            writeIfNoTokens(authCol, srcRow.authority);
+            writeIfNoTokens(inspCol, srcRow.lastInspectionDate);
+            writeIfNoTokens(objStatCol, srcRow.objectionStatus);
+            writeIfNoTokens(objsCol, srcRow.objections);
+            writeIfNoTokens(replyCol, srcRow.branchReply);
+          }
+
+          // Do not keep extra blank or stale rows beyond the input document's rows
+          for (let i = bp.section6Rows.length; i < existingDataTrs.length; i++) {
+            tbl.removeChild(existingDataTrs[i]);
           }
         }
       }
@@ -2252,6 +2289,28 @@ export function renderTemplatePreviewBlocks(
     const rows = (block.rows || []).map((r) =>
       r.map((cellText) => applyPreviewReplacements(cellText, allTokenMap))
     );
+    const tableStr = rows.map((r) => r.join(' ')).join(' ');
+    if (
+      /Name of the Authority/i.test(tableStr) &&
+      /Objection Status/i.test(tableStr) &&
+      memo.branchProposal?.section6Rows &&
+      memo.branchProposal.section6Rows.length > 0 &&
+      rows.length > 0
+    ) {
+      const hdrIdx = rows.findIndex(
+        (r) => /Authority/i.test(r.join(' ')) && /Objection/i.test(r.join(' '))
+      );
+      const headerRows = hdrIdx >= 0 ? rows.slice(0, hdrIdx + 1) : rows.slice(0, 1);
+      const mappedRows = memo.branchProposal.section6Rows.map((sr) => [
+        sr.sl,
+        sr.authority,
+        sr.lastInspectionDate,
+        sr.objectionStatus,
+        sr.objections,
+        sr.branchReply,
+      ]);
+      return { type: 'table', rows: [...headerRows, ...mappedRows] };
+    }
     return { type: 'table', rows };
   });
 }

@@ -610,37 +610,108 @@ export function parseBranchProposalFromPdf(
     const noteM = sec6.slice[0].text.match(/\b(N\/A|Nil)\b/i);
     if (noteM) bp.section6StatusNote = noteM[1];
 
-    const sec6Defs: Array<{ sl: string; authority: string; match: RegExp }> = [
-      { sl: 'a.', authority: 'IC & CD', match: /IC\s*&?\s*CD/i },
-      { sl: 'b.', authority: 'DBI, Bangladesh Bank', match: /DBI|I\)t\]I|Bangladesh\s*Bank/i },
-      { sl: 'c.', authority: 'DOS, Bangladesh Bank', match: /\bDOS\b/i },
-      { sl: 'd.', authority: 'BFIU, Bangladesh Bank', match: /BFIU|RI\]IIJ/i },
-      { sl: 'e', authority: 'BRD, Bangladesh Bank', match: /^\s*e\b/i },
-      { sl: 'f', authority: 'ACC(Anti-Corruption Commission)', match: /ACC|Anti-Cor/i },
-    ];
+    const hdrIdx = sec6.slice.findIndex((l) =>
+      /Authority|Last\s*(?:Inspection|lnspection)|Objection|Otrjection/i.test(l.text)
+    );
+    const hdrLine = hdrIdx !== -1 ? sec6.slice[hdrIdx] : null;
+    const findHdrX = (pattern: RegExp, fallback: number): number => {
+      const hit = hdrLine?.items.find((it) => pattern.test(it.text));
+      return hit ? hit.x - 6 : fallback;
+    };
 
+    const authX = findHdrX(/Name|Authority/i, 92);
+    const inspX = findHdrX(/Last|Inspection|lnspection/i, 200);
+    const objStatX = findHdrX(/Otrjection|Objection\s*Status/i, 280);
+    const objsX = findHdrX(/Obiections|Objections\s*\(/i, 355);
+    const replyX = findHdrX(/Branch/i, 490);
+
+    const canonicalizeAuthority = (slText: string, authText: string): { sl: string; authority: string } => {
+      const normSl =
+        slText === 't)'
+          ? 'b.'
+          : /^[Cc]$/.test(slText)
+            ? 'c.'
+            : slText;
+      let cleanAuth = cleanText(authText);
+      if (/IC\s*&?\s*CD/i.test(cleanAuth)) cleanAuth = 'IC & CD';
+      else if (
+        /I\)t\]I|^\s*DBI\b/i.test(cleanAuth) ||
+        (normSl.toLowerCase() === 'b.' && /I\)t\]I|DBI|Bang?lad/i.test(cleanAuth))
+      ) {
+        if (/ladcsh|a[cd]esh|Bank|DBI|I\)t\]I/i.test(cleanAuth)) cleanAuth = 'DBI, Bangladesh Bank';
+      } else if (/\bDOS\b/i.test(cleanAuth)) cleanAuth = 'DOS, Bangladesh Bank';
+      else if (/BFIU|RI\]IIJ/i.test(cleanAuth)) cleanAuth = 'BFIU, Bangladesh Bank';
+      else if (/^\s*R\s*[,.;]?\s*laclcsh|\bBRD\b/i.test(cleanAuth)) cleanAuth = 'BRD, Bangladesh Bank';
+      else if (/ACC|Anti[-\s]*Cor/i.test(cleanAuth)) cleanAuth = 'ACC(Anti-Corruption Commission)';
+      return { sl: normSl, authority: cleanAuth };
+    };
+
+    const normalizeSec6Cell = (val: string) =>
+      cleanText(
+        val
+          .replace(/\bcloney?\b/gi, 'done')
+          .replace(/\bNot\s+clone\b/gi, 'Not done')
+          .replace(/\bNit\b/g, 'Nil')
+          .replace(/\bNo\s+I\b/g, 'No')
+      );
+
+    const dataStartIdx = hdrIdx !== -1 ? hdrIdx + 1 : 1;
     const rows6: Section6Row[] = [];
-    for (const def of sec6Defs) {
-      const idx = sec6.slice.findIndex((l) => def.match.test(l.text));
-      if (idx !== -1) {
-        const rowLine = sec6.slice[idx];
-        const insp = cleanText(
-          itemsInXBand(rowLine.items, 200, 280).replace(/cloney?/gi, 'done')
-        );
-        const objStat = cleanText(itemsInXBand(rowLine.items, 280, 355).replace(/\bI\b/g, ''));
-        const objs = cleanText(itemsInXBand(rowLine.items, 355, 490));
-        const reply = cleanText(itemsInXBand(rowLine.items, 490, 900));
+
+    for (const rl of sec6.slice.slice(dataStartIdx)) {
+      if (
+        /^\s*(?:L\s+rt\s+Date|Report\s+Date|Status\s+es\/No|Currcnt\s+I\)osilion|Current\s+Position)/i.test(
+          rl.text
+        ) ||
+        (/Report\s*Date|Date\s+Status/i.test(rl.text) && /Position|I\)osilion/i.test(rl.text))
+      ) {
+        continue;
+      }
+
+      const slRaw = cleanText(itemsInXBand(rl.items, 0, authX));
+      const authRaw = cleanText(itemsInXBand(rl.items, authX, inspX));
+      const inspRaw = normalizeSec6Cell(itemsInXBand(rl.items, inspX, objStatX));
+      const objStatRaw = normalizeSec6Cell(itemsInXBand(rl.items, objStatX, objsX));
+      const objsRaw = normalizeSec6Cell(itemsInXBand(rl.items, objsX, replyX));
+      const replyRaw = normalizeSec6Cell(itemsInXBand(rl.items, replyX, 900));
+
+      const looksLikeNewRow =
+        Boolean(slRaw) && /^(?:\(?[a-z]+\)?\.?|\(?\d+\)?\.?|[tc]\))$/i.test(slRaw);
+
+      if (looksLikeNewRow) {
+        const { sl, authority } = canonicalizeAuthority(slRaw, authRaw);
         rows6.push({
-          sl: def.sl,
-          authority: def.authority,
-          lastInspectionDate: insp,
-          objectionStatus: objStat,
-          objections: objs,
-          branchReply: reply,
+          sl,
+          authority,
+          lastInspectionDate: inspRaw,
+          objectionStatus: objStatRaw,
+          objections: objsRaw,
+          branchReply: replyRaw,
+        });
+      } else if (rows6.length > 0 && (authRaw || inspRaw || objStatRaw || objsRaw || replyRaw)) {
+        // Wrapped multi-line continuation (e.g., "Commission)" below "ACC(Anti-Corruption")
+        const prev = rows6[rows6.length - 1];
+        if (authRaw) {
+          const combined = canonicalizeAuthority(prev.sl, `${prev.authority} ${authRaw}`);
+          prev.authority = combined.authority;
+        }
+        if (inspRaw) prev.lastInspectionDate = cleanText(`${prev.lastInspectionDate} ${inspRaw}`);
+        if (objStatRaw) prev.objectionStatus = cleanText(`${prev.objectionStatus} ${objStatRaw}`);
+        if (objsRaw) prev.objections = cleanText(`${prev.objections} ${objsRaw}`);
+        if (replyRaw) prev.branchReply = cleanText(`${prev.branchReply} ${replyRaw}`);
+      } else if (authRaw && !inspRaw && !objStatRaw && rows6.length === 0) {
+        rows6.push({
+          sl: slRaw,
+          authority: authRaw,
+          lastInspectionDate: inspRaw,
+          objectionStatus: objStatRaw,
+          objections: objsRaw,
+          branchReply: replyRaw,
         });
       }
     }
-    if (rows6.some((r) => r.lastInspectionDate || r.objectionStatus || r.objections || r.branchReply)) {
+
+    if (rows6.length > 0) {
       bp.section6Rows = rows6;
     }
   }
@@ -1255,16 +1326,32 @@ export function parseBranchProposalFromStructured(
     // Table 6: Section 6 Audit ("Name of the Authority" + "Objection Status")
     const sec6Hdr = grid.findIndex((r) => /Authority/i.test(r.join(' ')) && /Objection/i.test(r.join(' ')));
     if (sec6Hdr !== -1 && bp.section6Rows.length === 0) {
+      const hdrRow = grid[sec6Hdr];
+      const findCol = (re: RegExp, fallback: number) => {
+        const idx = hdrRow.findIndex((cell) => re.test(cell ?? ''));
+        return idx !== -1 ? idx : fallback;
+      };
+      const slCol = findCol(/^\s*s\.?\s*l\.?\s*$/i, 0);
+      const authCol = findCol(/Authority/i, 1);
+      const inspCol = findCol(/Inspection|Report\s*Date/i, 2);
+      const objStatCol = findCol(/Objection\s*Status/i, 3);
+      const objsCol = findCol(/Objections?\s*\(/i, 4);
+      const replyCol = findCol(/Branch\s*Reply|Current\s*Position/i, 5);
+
       for (let r = sec6Hdr + 1; r < grid.length; r++) {
         const row = grid[r];
         if (!row.some(Boolean)) continue;
+        const rowText = row.join(' ');
+        if (/^\s*7\s*\.\s*Securit|Particulars|a\.\s*Primary|b\.\s*Collateral|Total\s+value/i.test(rowText)) {
+          break;
+        }
         bp.section6Rows.push({
-          sl: row[0] ?? '',
-          authority: row[1] ?? '',
-          lastInspectionDate: row[2] ?? '',
-          objectionStatus: row[3] ?? '',
-          objections: row[4] ?? '',
-          branchReply: row[5] ?? '',
+          sl: row[slCol] ?? '',
+          authority: row[authCol] ?? '',
+          lastInspectionDate: row[inspCol] ?? '',
+          objectionStatus: row[objStatCol] ?? '',
+          objections: row[objsCol] ?? '',
+          branchReply: row[replyCol] ?? '',
         });
       }
     }
