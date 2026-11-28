@@ -171,7 +171,7 @@ export const CarriedICMemoBody: React.FC<CarriedICMemoBodyProps> = ({
   return (
     <div className="space-y-3">
       {/* Main Settlement Table */}
-      <table className="w-full table-fixed text-[10pt] border border-dotted border-black tabular-nums">
+      <table className="ic-page1-autofit w-full text-[10pt] border border-dotted border-black tabular-nums">
         <colgroup>
           <col className="w-[12%]" />
           <col className="w-[8%]" />
@@ -307,7 +307,7 @@ export const CarriedICMemoBody: React.FC<CarriedICMemoBodyProps> = ({
           This Memo is placed in conformity with{' '}
           <span className="font-bold">BRPD 1 Circular Letter No. 23 dated 29.06.2026</span> under the following contexts:
         </p>
-        <table className="w-full table-fixed text-[10pt] border border-dotted border-black tabular-nums">
+        <table className="ic-page1-autofit w-full text-[10pt] border border-dotted border-black tabular-nums">
           <colgroup>
             <col className="w-[5%]" />
             <col className="w-[42%]" />
@@ -393,7 +393,7 @@ export const CarriedICMemoBody: React.FC<CarriedICMemoBodyProps> = ({
           2. Liability Position of the Clients and Its Sister Concerns with Our Bank as on{' '}
           <TokenVal ph={ph} code="#68#" />:
         </p>
-        <table className="w-full table-fixed text-[10pt] border border-dotted border-black tabular-nums">
+        <table className="ic-page1-autofit w-full text-[10pt] border border-dotted border-black tabular-nums">
           <colgroup>
             <col className="w-[14%]" />
             <col className="w-[17%]" />

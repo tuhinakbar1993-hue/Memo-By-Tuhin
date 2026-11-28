@@ -58,11 +58,12 @@ function buildStageMetadataTable(
   rows: Array<{ label: string; value: string; boldValue?: boolean }>
 ): Array<Paragraph | Table> {
   const metaWidth = 5600;
-  const metaCols = pctWidths([34, 5, 61], metaWidth);
+  const metaColsPct = [34, 5, 61];
+  const metaCols = pctWidths(metaColsPct, metaWidth);
   return [
     new Table({
-      width: { size: metaWidth, type: WidthType.DXA },
-      layout: TableLayoutType.FIXED,
+      width: { size: 62, type: WidthType.PERCENTAGE },
+      layout: TableLayoutType.AUTOFIT,
       columnWidths: metaCols,
       rows: rows.map(
         (r) =>
@@ -72,7 +73,7 @@ function buildStageMetadataTable(
               simpleCell(r.label, {
                 bold: true,
                 size: SZ_META,
-                widthTwips: metaCols[0],
+                widthPct: metaColsPct[0],
                 borders: ALL_THIN_BORDERS,
                 marginTB: 22,
               }),
@@ -80,14 +81,14 @@ function buildStageMetadataTable(
                 bold: true,
                 size: SZ_META,
                 align: AlignmentType.CENTER,
-                widthTwips: metaCols[1],
+                widthPct: metaColsPct[1],
                 borders: ALL_THIN_BORDERS,
                 marginTB: 22,
               }),
               simpleCell(r.value, {
                 bold: r.boldValue ?? true,
                 size: SZ_BODY,
-                widthTwips: metaCols[2],
+                widthPct: metaColsPct[2],
                 borders: ALL_THIN_BORDERS,
                 marginTB: 22,
               }),

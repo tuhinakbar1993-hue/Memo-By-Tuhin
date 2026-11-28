@@ -300,17 +300,20 @@ Extract:
 
     case 'sec7Security':
       return {
-        prompt: `Scrutinize Section "7. Security" (including a. Primary, b. Collateral, schedule descriptions, valuation table, coverage %, and c. Others, plus MV/FSV in Remarks if noted) in the uploaded Branch Proposal.
-Extract strictly what is recorded in the Branch Proposal:
-- primaryNote: Note next to "a. Primary:" (e.g. "Nil", "N/A", or "").
-- primaryRows: Rows in the Primary Security table (particulars, value).
-- primaryTotal: Total value of primary security (or "" if blank/Nil).
-- collateralNote: Note next to "b. Collateral:" (e.g. "N/A", "Nil", or "").
-- collateralSchedules: List of collateral schedule descriptions if filled in the Branch Proposal (if template placeholders are blank/unfilled, return standard schedule lines only as shown or empty array if marked N/A).
-- valuationRows: Rows in the Collateral Valuation table (schedule, origBranchMv, origBranchFsv, origSurvMv, origSurvFsv, presBranchMv, presBranchFsv, presSurvMv, presSurvFsv, presAvMv, presAvFsv). Leave unfilled cells as "".
-- coveragePct: "Outstanding to Lowest Security value Coverage (%)" value if stated in the Branch Proposal (or "" if blank).
-- othersNote: Any additional text under "c. Others:" if stated beyond standard charge documents.
-- summary: A concise formal banking assessment of primary & collateral security strictly grounded in the Branch Proposal (explicitly stating if primary/collateral security is marked Nil/N/A or lacks valuation figures in the Branch Proposal).`,
+        prompt: `Scrutinize Section "7. Security" across ALL pages and tables of the uploaded Branch Proposal, including every subsection:
+- "(i) Primary:" / "a. Primary:" (and the Primary Security table rows + Total value of primary security)
+- "(ii) Collateral:" / "b. Collateral:" (property schedule descriptions, Collateral Valuation table covering Original/Present MV & FSV by Branch/Surveyor/AV Cell, and "Outstanding to Lowest Security value Coverage (%)")
+- "c. Others:" / "(iii) Others:" (and any MV / FSV values mentioned under Remarks or Security Value).
+Extract strictly and factually ONLY what appears in the uploaded Branch Proposal — NEVER invent, assume, or guess missing figures or property descriptions:
+- primaryNote: Text next to "(i) Primary:" / "a. Primary:" (e.g., "Nil", "N/A", or stated summary). Ignore instructional brackets like "[Write Nil in the value column if no value]". Leave "" if none.
+- primaryRows: All rows from the Primary Security table (particulars, value). Express monetary values in Million BDT up to 3 decimal places when currency amounts are provided (or preserve "Nil" / "N/A" as written; use "" if a cell is blank).
+- primaryTotal: Total value of primary security in Million BDT up to 3 decimal places if numeric, or "Nil"/"N/A"/"" as stated.
+- collateralNote: Text next to "(ii) Collateral:" / "b. Collateral:" (e.g., "N/A", "Nil", or stated summary; leave "" if blank).
+- collateralSchedules: Actual populated collateral schedule descriptions from the Branch Proposal (do NOT include blank/unfilled template hints like "Full Schedule with owner name as per Mortgage Deed." unless accompanied by real details; return [] if marked N/A or blank).
+- valuationRows: Actual populated rows from the Collateral Valuation table (schedule, origBranchMv, origBranchFsv, origSurvMv, origSurvFsv, presBranchMv, presBranchFsv, presSurvMv, presSurvFsv, presAvMv, presAvFsv). Convert monetary figures to Million BDT up to 3 decimal places when numeric; leave blank cells as "".
+- coveragePct: "Outstanding to Lowest Security value Coverage (%)" value if actually stated (or "" if blank).
+- othersNote: Relevant details stated under "c. Others:" / "(iii) Others:" beyond generic boilerplate (or "" if none).
+- summary: A concise formal banking assessment of (i) Primary and (ii) Collateral security grounded strictly in the Branch Proposal (stating explicitly if marked Nil/N/A or lacking valuation figures).`,
         schema: {
           type: Type.OBJECT,
           properties: {
@@ -874,6 +877,43 @@ function evaluateSectionResult(
     );
     if (!hasAnyField && !reason) {
       reason = summary || 'Section 2 liability details were blank or unavailable in the Branch Proposal.';
+    }
+  } else if (section === 'sec7Security') {
+    const stripFormHint = (s: unknown) =>
+      String(s ?? '')
+        .replace(/\[\s*Write\s+Nil\s+in\s+the\s+value\s+column[^\]]*\]/gi, '')
+        .trim();
+    const cleanedPrimaryNote = stripFormHint(parsed.primaryNote);
+    parsed.primaryNote = cleanedPrimaryNote;
+
+    const primRows = Array.isArray(parsed.primaryRows) ? parsed.primaryRows : [];
+    const hasPrimaryValue = primRows.some(
+      (r) => r && typeof r === 'object' && String((r as Record<string, unknown>).value ?? '').trim() !== ''
+    );
+    const schedules = Array.isArray(parsed.collateralSchedules) ? parsed.collateralSchedules : [];
+    const hasRealSchedule = schedules.some((s) => {
+      const txt = String(s ?? '').trim();
+      return txt !== '' && !/Full\s+Schedule\s+with\s+owner\s+name\s+as\s+per\s+Mortgage\s+Deed\.?$/i.test(txt);
+    });
+    const valRows = Array.isArray(parsed.valuationRows) ? parsed.valuationRows : [];
+    const hasValuation = valRows.some((r) => {
+      if (!r || typeof r !== 'object') return false;
+      const { schedule: _s, ...nums } = r as Record<string, unknown>;
+      return Object.values(nums).some((v) => String(v ?? '').trim() !== '');
+    });
+
+    const hasAnySec7 = Boolean(
+      cleanedPrimaryNote ||
+        hasPrimaryValue ||
+        String(parsed.primaryTotal ?? '').trim() ||
+        String(parsed.collateralNote ?? '').trim() ||
+        hasRealSchedule ||
+        hasValuation ||
+        String(parsed.coveragePct ?? '').trim() ||
+        String(parsed.othersNote ?? '').trim()
+    );
+    if (!hasAnySec7 && !reason) {
+      reason = summary || 'Section 7 Primary and Collateral security details were blank or unavailable in the Branch Proposal.';
     }
   } else if (section === 'sec10ClientParticulars') {
     const particulars = (parsed.particulars ?? {}) as Record<string, unknown>;

@@ -893,7 +893,7 @@ export const ICMemoPreview: React.FC<ICMemoPreviewProps> = ({
           </div>
 
           {/* Metadata Table */}
-          <table className="w-[45%] table-fixed text-[10pt] border border-black">
+          <table className="ic-page1-autofit w-[45%] text-[10pt] border border-black">
             <colgroup>
               <col className="w-[28%]" />
               <col className="w-[7%]" />
@@ -926,7 +926,7 @@ export const ICMemoPreview: React.FC<ICMemoPreviewProps> = ({
           </table>
 
           {/* A/C & Branch + Subject */}
-          <table className="w-full table-fixed text-[10pt] border border-dotted border-black">
+          <table className="ic-page1-autofit w-full text-[10pt] border border-dotted border-black">
             <colgroup>
               <col className="w-[58%]" />
               <col className="w-[42%]" />
@@ -955,7 +955,7 @@ export const ICMemoPreview: React.FC<ICMemoPreviewProps> = ({
           </p>
 
           {/* Main Settlement Table */}
-          <table className="w-full table-fixed text-[10pt] border border-dotted border-black">
+          <table className="ic-page1-autofit w-full text-[10pt] border border-dotted border-black">
             <colgroup>
               <col className="w-[12%]" />
               <col className="w-[8%]" />
@@ -1124,7 +1124,7 @@ export const ICMemoPreview: React.FC<ICMemoPreviewProps> = ({
               <span className="font-bold">BRPD 1 Circular Letter No. 23 dated 29.06.2026</span> under
               the following contexts:
             </p>
-            <table className="w-full table-fixed text-[10pt] border border-dotted border-black">
+            <table className="ic-page1-autofit w-full text-[10pt] border border-dotted border-black">
               <colgroup>
                 <col className="w-[5%]" />
                 <col className="w-[42%]" />
@@ -1377,7 +1377,7 @@ export const ICMemoPreview: React.FC<ICMemoPreviewProps> = ({
               </div>
             ) : (
               <>
-                <table className="w-full table-fixed text-[10pt] border border-dotted border-black">
+                <table className="ic-page1-autofit w-full text-[10pt] border border-dotted border-black">
                   <colgroup>
                     <col className="w-[14%]" />
                     <col className="w-[17%]" />

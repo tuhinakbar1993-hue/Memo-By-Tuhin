@@ -135,14 +135,30 @@ export function resolveICMemo(
       }
     }
     if (ai.sec7Security) {
-      mergedBp.section7PrimaryNote = ai.sec7Security.primaryNote;
-      mergedBp.section7PrimaryRows = ai.sec7Security.primaryRows;
-      mergedBp.section7PrimaryTotal = ai.sec7Security.primaryTotal;
-      mergedBp.section7CollateralNote = ai.sec7Security.collateralNote;
-      mergedBp.section7CollateralSchedules = ai.sec7Security.collateralSchedules;
-      mergedBp.section7ValuationRows = ai.sec7Security.valuationRows;
-      mergedBp.section7CoveragePct = ai.sec7Security.coveragePct;
-      mergedBp.section7Others = ai.sec7Security.othersNote;
+      if (manualEdited.sec7Security || ai.sec7Security.primaryNote.trim()) {
+        mergedBp.section7PrimaryNote = ai.sec7Security.primaryNote.trim();
+      }
+      if (manualEdited.sec7Security || ai.sec7Security.primaryRows.length > 0) {
+        mergedBp.section7PrimaryRows = ai.sec7Security.primaryRows;
+      }
+      if (manualEdited.sec7Security || ai.sec7Security.primaryTotal.trim()) {
+        mergedBp.section7PrimaryTotal = ai.sec7Security.primaryTotal.trim();
+      }
+      if (manualEdited.sec7Security || ai.sec7Security.collateralNote.trim()) {
+        mergedBp.section7CollateralNote = ai.sec7Security.collateralNote.trim();
+      }
+      if (manualEdited.sec7Security || ai.sec7Security.collateralSchedules.length > 0) {
+        mergedBp.section7CollateralSchedules = ai.sec7Security.collateralSchedules;
+      }
+      if (manualEdited.sec7Security || ai.sec7Security.valuationRows.length > 0) {
+        mergedBp.section7ValuationRows = ai.sec7Security.valuationRows;
+      }
+      if (manualEdited.sec7Security || ai.sec7Security.coveragePct.trim()) {
+        mergedBp.section7CoveragePct = ai.sec7Security.coveragePct.trim();
+      }
+      if (manualEdited.sec7Security || ai.sec7Security.othersNote.trim()) {
+        mergedBp.section7Others = ai.sec7Security.othersNote.trim();
+      }
     }
     if (ai.sec9HoSanctions) {
       mergedBp.section9Rows = ai.sec9HoSanctions.rows;

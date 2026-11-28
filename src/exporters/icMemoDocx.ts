@@ -430,13 +430,14 @@ export function buildICMemoCoreBlocks(
   const body: Array<Paragraph | Table> = [];
 
   if (!options.skipMetadataTable) {
-    // Top Metadata Table (Dated, Memo no, To, From) — ~44% of body width (4000 twips)
+    // Top Metadata Table (Dated, Memo no, To, From) — ~45% of available window width, AutoFit-to-Window
     const metaWidth = 4000;
-    const metaCols = pctWidths([28, 7, 65], metaWidth);
+    const metaColsPct = [28, 7, 65];
+    const metaCols = pctWidths(metaColsPct, metaWidth);
     body.push(
       new Table({
-        width: { size: metaWidth, type: WidthType.DXA },
-        layout: TableLayoutType.FIXED,
+        width: { size: 45, type: WidthType.PERCENTAGE },
+        layout: TableLayoutType.AUTOFIT,
         columnWidths: metaCols,
         rows: [
           new TableRow({
@@ -445,7 +446,7 @@ export function buildICMemoCoreBlocks(
               simpleCell('Dated', {
                 bold: true,
                 size: SZ_META,
-                widthTwips: metaCols[0],
+                widthPct: metaColsPct[0],
                 borders: ALL_THIN_BORDERS,
                 marginTB: 22,
               }),
@@ -453,14 +454,14 @@ export function buildICMemoCoreBlocks(
                 bold: true,
                 size: SZ_META,
                 align: AlignmentType.CENTER,
-                widthTwips: metaCols[1],
+                widthPct: metaColsPct[1],
                 borders: ALL_THIN_BORDERS,
                 marginTB: 22,
               }),
               simpleCell(options.metaOverride?.dated || v('#1#'), {
                 bold: true,
                 size: SZ_BODY,
-                widthTwips: metaCols[2],
+                widthPct: metaColsPct[2],
                 borders: ALL_THIN_BORDERS,
                 marginTB: 22,
               }),
@@ -469,25 +470,25 @@ export function buildICMemoCoreBlocks(
           new TableRow({
             cantSplit: true,
             children: [
-              simpleCell('Memo no', { bold: true, size: SZ_META, widthTwips: metaCols[0], borders: ALL_THIN_BORDERS, marginTB: 22 }),
-              simpleCell(':', { bold: true, size: SZ_META, align: AlignmentType.CENTER, widthTwips: metaCols[1], borders: ALL_THIN_BORDERS, marginTB: 22 }),
-              simpleCell(options.metaOverride?.memoNo ?? '', { size: SZ_BODY, bold: Boolean(options.metaOverride?.memoNo), widthTwips: metaCols[2], borders: ALL_THIN_BORDERS, marginTB: 22 }),
+              simpleCell('Memo no', { bold: true, size: SZ_META, widthPct: metaColsPct[0], borders: ALL_THIN_BORDERS, marginTB: 22 }),
+              simpleCell(':', { bold: true, size: SZ_META, align: AlignmentType.CENTER, widthPct: metaColsPct[1], borders: ALL_THIN_BORDERS, marginTB: 22 }),
+              simpleCell(options.metaOverride?.memoNo ?? '', { size: SZ_BODY, bold: Boolean(options.metaOverride?.memoNo), widthPct: metaColsPct[2], borders: ALL_THIN_BORDERS, marginTB: 22 }),
             ],
           }),
           new TableRow({
             cantSplit: true,
             children: [
-              simpleCell('To', { bold: true, size: SZ_META, widthTwips: metaCols[0], borders: ALL_THIN_BORDERS, marginTB: 22 }),
-              simpleCell(':', { bold: true, size: SZ_META, align: AlignmentType.CENTER, widthTwips: metaCols[1], borders: ALL_THIN_BORDERS, marginTB: 22 }),
-              simpleCell(options.metaOverride?.to || 'Investment Committee', { bold: true, size: SZ_META, widthTwips: metaCols[2], borders: ALL_THIN_BORDERS, marginTB: 22 }),
+              simpleCell('To', { bold: true, size: SZ_META, widthPct: metaColsPct[0], borders: ALL_THIN_BORDERS, marginTB: 22 }),
+              simpleCell(':', { bold: true, size: SZ_META, align: AlignmentType.CENTER, widthPct: metaColsPct[1], borders: ALL_THIN_BORDERS, marginTB: 22 }),
+              simpleCell(options.metaOverride?.to || 'Investment Committee', { bold: true, size: SZ_META, widthPct: metaColsPct[2], borders: ALL_THIN_BORDERS, marginTB: 22 }),
             ],
           }),
           new TableRow({
             cantSplit: true,
             children: [
-              simpleCell('From', { bold: true, size: SZ_META, widthTwips: metaCols[0], borders: ALL_THIN_BORDERS, marginTB: 22 }),
-              simpleCell(':', { bold: true, size: SZ_META, align: AlignmentType.CENTER, widthTwips: metaCols[1], borders: ALL_THIN_BORDERS, marginTB: 22 }),
-              simpleCell(options.metaOverride?.from || 'SAMD', { bold: true, size: SZ_META, widthTwips: metaCols[2], borders: ALL_THIN_BORDERS, marginTB: 22 }),
+              simpleCell('From', { bold: true, size: SZ_META, widthPct: metaColsPct[0], borders: ALL_THIN_BORDERS, marginTB: 22 }),
+              simpleCell(':', { bold: true, size: SZ_META, align: AlignmentType.CENTER, widthPct: metaColsPct[1], borders: ALL_THIN_BORDERS, marginTB: 22 }),
+              simpleCell(options.metaOverride?.from || 'SAMD', { bold: true, size: SZ_META, widthPct: metaColsPct[2], borders: ALL_THIN_BORDERS, marginTB: 22 }),
             ],
           }),
         ],
@@ -496,12 +497,13 @@ export function buildICMemoCoreBlocks(
     );
   }
 
-  // A/C and Branch Bar + Subject
-  const acCols = pctWidths([58, 42]);
+  // A/C and Branch Bar + Subject (AutoFit to 100% window width)
+  const acColsPct = [58, 42];
+  const acCols = pctWidths(acColsPct);
   body.push(
     new Table({
-      width: { size: BODY_WIDTH_TWIPS, type: WidthType.DXA },
-      layout: TableLayoutType.FIXED,
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      layout: TableLayoutType.AUTOFIT,
       columnWidths: acCols,
       rows: [
         new TableRow({
@@ -511,14 +513,14 @@ export function buildICMemoCoreBlocks(
               bold: true,
               size: SZ_BODY,
               align: AlignmentType.CENTER,
-              widthTwips: acCols[0],
+              widthPct: acColsPct[0],
               borders: ALL_DOTTED_BORDERS,
             }),
             simpleCell(`Branch: ${v('#3#')}`, {
               bold: true,
               size: SZ_BODY,
               align: AlignmentType.CENTER,
-              widthTwips: acCols[1],
+              widthPct: acColsPct[1],
               borders: ALL_DOTTED_BORDERS,
             }),
           ],
@@ -538,7 +540,7 @@ export function buildICMemoCoreBlocks(
                   { before: 10, after: 10, line: 225 }
                 ),
               ],
-              { columnSpan: 2, widthTwips: BODY_WIDTH_TWIPS, borders: ALL_DOTTED_BORDERS }
+              { columnSpan: 2, widthPct: 100, borders: ALL_DOTTED_BORDERS }
             ),
           ],
         }),
@@ -562,105 +564,106 @@ export function buildICMemoCoreBlocks(
     )
   );
 
-  // Main Settlement Table
-  const mainCols = pctWidths([12, 8, 7, 21, 11, 11, 11, 19]);
+  // Main Settlement Table (AutoFit to 100% window width)
+  const mainColsPct = [12, 8, 7, 21, 11, 11, 11, 19];
+  const mainCols = pctWidths(mainColsPct);
   const remarksBlock = `1)Settlement Deadline:\n${v('#28#')}\n\n2) Break up\nPrincipal: ${v('#7#')}\nCharges: ${v('#8#')}\nCOF: ${v('#31#')}\nTotal: ${v('#32#')}\n\n3) Security Value:\nMV: ${v('#33#')}\nFSV: ${v('#34#')}`;
 
   body.push(
     new Table({
-      width: { size: BODY_WIDTH_TWIPS, type: WidthType.DXA },
-      layout: TableLayoutType.FIXED,
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      layout: TableLayoutType.AUTOFIT,
       columnWidths: mainCols,
       rows: [
         new TableRow({
           tableHeader: true,
           cantSplit: true,
           children: [
-            simpleCell('Mode', { bold: true, rowSpan: 2, widthTwips: mainCols[0], align: AlignmentType.CENTER }),
-            simpleCell('Limit', { bold: true, columnSpan: 2, widthTwips: mainCols[1] + mainCols[2], align: AlignmentType.CENTER }),
-            simpleCell('Particulars', { bold: true, rowSpan: 2, widthTwips: mainCols[3], align: AlignmentType.CENTER }),
-            simpleCell(`O/S as on ${v('#68#')}`, { bold: true, widthTwips: mainCols[4], align: AlignmentType.CENTER }),
-            simpleCell('Proposed Waiver', { bold: true, widthTwips: mainCols[5], align: AlignmentType.CENTER }),
-            simpleCell('Settlement Amount', { bold: true, widthTwips: mainCols[6], align: AlignmentType.CENTER }),
-            simpleCell('Remarks', { bold: true, rowSpan: 2, widthTwips: mainCols[7], align: AlignmentType.CENTER }),
+            simpleCell('Mode', { bold: true, rowSpan: 2, widthPct: mainColsPct[0], align: AlignmentType.CENTER }),
+            simpleCell('Limit', { bold: true, columnSpan: 2, widthPct: mainColsPct[1] + mainColsPct[2], align: AlignmentType.CENTER }),
+            simpleCell('Particulars', { bold: true, rowSpan: 2, widthPct: mainColsPct[3], align: AlignmentType.CENTER }),
+            simpleCell(`O/S as on ${v('#68#')}`, { bold: true, widthPct: mainColsPct[4], align: AlignmentType.CENTER }),
+            simpleCell('Proposed Waiver', { bold: true, widthPct: mainColsPct[5], align: AlignmentType.CENTER }),
+            simpleCell('Settlement Amount', { bold: true, widthPct: mainColsPct[6], align: AlignmentType.CENTER }),
+            simpleCell('Remarks', { bold: true, rowSpan: 2, widthPct: mainColsPct[7], align: AlignmentType.CENTER }),
           ],
         }),
         new TableRow({
           tableHeader: true,
           cantSplit: true,
           children: [
-            simpleCell('Original', { bold: true, align: AlignmentType.CENTER, widthTwips: mainCols[1] }),
-            simpleCell('RSD', { bold: true, align: AlignmentType.CENTER, widthTwips: mainCols[2] }),
-            simpleCell('01', { bold: true, align: AlignmentType.CENTER, widthTwips: mainCols[4] }),
-            simpleCell('02', { bold: true, align: AlignmentType.CENTER, widthTwips: mainCols[5] }),
-            simpleCell('03 (1-2)', { bold: true, align: AlignmentType.CENTER, widthTwips: mainCols[6] }),
+            simpleCell('Original', { bold: true, align: AlignmentType.CENTER, widthPct: mainColsPct[1] }),
+            simpleCell('RSD', { bold: true, align: AlignmentType.CENTER, widthPct: mainColsPct[2] }),
+            simpleCell('01', { bold: true, align: AlignmentType.CENTER, widthPct: mainColsPct[4] }),
+            simpleCell('02', { bold: true, align: AlignmentType.CENTER, widthPct: mainColsPct[5] }),
+            simpleCell('03 (1-2)', { bold: true, align: AlignmentType.CENTER, widthPct: mainColsPct[6] }),
           ],
         }),
         new TableRow({
           cantSplit: true,
           children: [
-            simpleCell(v('#5#'), { bold: true, rowSpan: 7, align: AlignmentType.CENTER, widthTwips: mainCols[0] }),
-            simpleCell(v('#6#'), { bold: true, rowSpan: 7, align: AlignmentType.CENTER, widthTwips: mainCols[1] }),
-            simpleCell(bp?.limitRSD || '_', { rowSpan: 7, align: AlignmentType.CENTER, widthTwips: mainCols[2] }),
-            simpleCell('Principal', { size: SZ_PARTICULARS, widthTwips: mainCols[3], marginTB: 22 }),
-            simpleCell(v('#7#'), { bold: true, align: AlignmentType.CENTER, widthTwips: mainCols[4], marginTB: 22 }),
-            simpleCell('', { align: AlignmentType.CENTER, widthTwips: mainCols[5], marginTB: 22 }),
-            simpleCell('', { align: AlignmentType.CENTER, widthTwips: mainCols[6], marginTB: 22 }),
-            simpleCell(remarksBlock, { bold: true, rowSpan: 7, vAlign: VerticalAlign.TOP, widthTwips: mainCols[7] }),
+            simpleCell(v('#5#'), { bold: true, rowSpan: 7, align: AlignmentType.CENTER, widthPct: mainColsPct[0] }),
+            simpleCell(v('#6#'), { bold: true, rowSpan: 7, align: AlignmentType.CENTER, widthPct: mainColsPct[1] }),
+            simpleCell(bp?.limitRSD || '_', { rowSpan: 7, align: AlignmentType.CENTER, widthPct: mainColsPct[2] }),
+            simpleCell('Principal', { size: SZ_PARTICULARS, widthPct: mainColsPct[3], marginTB: 22 }),
+            simpleCell(v('#7#'), { bold: true, align: AlignmentType.CENTER, widthPct: mainColsPct[4], marginTB: 22 }),
+            simpleCell('', { align: AlignmentType.CENTER, widthPct: mainColsPct[5], marginTB: 22 }),
+            simpleCell('', { align: AlignmentType.CENTER, widthPct: mainColsPct[6], marginTB: 22 }),
+            simpleCell(remarksBlock, { bold: true, rowSpan: 7, vAlign: VerticalAlign.TOP, widthPct: mainColsPct[7] }),
           ],
         }),
         new TableRow({
           cantSplit: true,
           children: [
-            simpleCell('Charges (Legal & Others)', { size: SZ_PARTICULARS, widthTwips: mainCols[3], marginTB: 22 }),
-            simpleCell(v('#8#'), { bold: true, align: AlignmentType.CENTER, widthTwips: mainCols[4], marginTB: 22 }),
-            simpleCell('', { align: AlignmentType.CENTER, widthTwips: mainCols[5], marginTB: 22 }),
-            simpleCell('', { align: AlignmentType.CENTER, widthTwips: mainCols[6], marginTB: 22 }),
+            simpleCell('Charges (Legal & Others)', { size: SZ_PARTICULARS, widthPct: mainColsPct[3], marginTB: 22 }),
+            simpleCell(v('#8#'), { bold: true, align: AlignmentType.CENTER, widthPct: mainColsPct[4], marginTB: 22 }),
+            simpleCell('', { align: AlignmentType.CENTER, widthPct: mainColsPct[5], marginTB: 22 }),
+            simpleCell('', { align: AlignmentType.CENTER, widthPct: mainColsPct[6], marginTB: 22 }),
           ],
         }),
         new TableRow({
           cantSplit: true,
           children: [
-            simpleCell('Gestation Rent', { size: SZ_PARTICULARS, widthTwips: mainCols[3], marginTB: 22 }),
-            simpleCell('-', { align: AlignmentType.CENTER, widthTwips: mainCols[4], marginTB: 22 }),
-            simpleCell('', { align: AlignmentType.CENTER, widthTwips: mainCols[5], marginTB: 22 }),
-            simpleCell('', { align: AlignmentType.CENTER, widthTwips: mainCols[6], marginTB: 22 }),
+            simpleCell('Gestation Rent', { size: SZ_PARTICULARS, widthPct: mainColsPct[3], marginTB: 22 }),
+            simpleCell('-', { align: AlignmentType.CENTER, widthPct: mainColsPct[4], marginTB: 22 }),
+            simpleCell('', { align: AlignmentType.CENTER, widthPct: mainColsPct[5], marginTB: 22 }),
+            simpleCell('', { align: AlignmentType.CENTER, widthPct: mainColsPct[6], marginTB: 22 }),
           ],
         }),
         new TableRow({
           cantSplit: true,
           children: [
-            simpleCell('Charged Profit', { size: SZ_PARTICULARS, widthTwips: mainCols[3], marginTB: 22 }),
-            simpleCell(v('#10#'), { bold: true, align: AlignmentType.CENTER, widthTwips: mainCols[4], marginTB: 22 }),
-            simpleCell('', { align: AlignmentType.CENTER, widthTwips: mainCols[5], marginTB: 22 }),
-            simpleCell('', { align: AlignmentType.CENTER, widthTwips: mainCols[6], marginTB: 22 }),
+            simpleCell('Charged Profit', { size: SZ_PARTICULARS, widthPct: mainColsPct[3], marginTB: 22 }),
+            simpleCell(v('#10#'), { bold: true, align: AlignmentType.CENTER, widthPct: mainColsPct[4], marginTB: 22 }),
+            simpleCell('', { align: AlignmentType.CENTER, widthPct: mainColsPct[5], marginTB: 22 }),
+            simpleCell('', { align: AlignmentType.CENTER, widthPct: mainColsPct[6], marginTB: 22 }),
           ],
         }),
         new TableRow({
           cantSplit: true,
           children: [
-            simpleCell('Compensation', { size: SZ_PARTICULARS, widthTwips: mainCols[3], marginTB: 22 }),
-            simpleCell(v('#11#'), { bold: true, align: AlignmentType.CENTER, widthTwips: mainCols[4], marginTB: 22 }),
-            simpleCell('', { align: AlignmentType.CENTER, widthTwips: mainCols[5], marginTB: 22 }),
-            simpleCell('', { align: AlignmentType.CENTER, widthTwips: mainCols[6], marginTB: 22 }),
+            simpleCell('Compensation', { size: SZ_PARTICULARS, widthPct: mainColsPct[3], marginTB: 22 }),
+            simpleCell(v('#11#'), { bold: true, align: AlignmentType.CENTER, widthPct: mainColsPct[4], marginTB: 22 }),
+            simpleCell('', { align: AlignmentType.CENTER, widthPct: mainColsPct[5], marginTB: 22 }),
+            simpleCell('', { align: AlignmentType.CENTER, widthPct: mainColsPct[6], marginTB: 22 }),
           ],
         }),
         new TableRow({
           cantSplit: true,
           children: [
-            simpleCell('Uncharged Compensation', { size: SZ_PARTICULARS, widthTwips: mainCols[3], marginTB: 22 }),
-            simpleCell(v('#12#'), { bold: true, align: AlignmentType.CENTER, widthTwips: mainCols[4], marginTB: 22 }),
-            simpleCell('', { align: AlignmentType.CENTER, widthTwips: mainCols[5], marginTB: 22 }),
-            simpleCell('', { align: AlignmentType.CENTER, widthTwips: mainCols[6], marginTB: 22 }),
+            simpleCell('Uncharged Compensation', { size: SZ_PARTICULARS, widthPct: mainColsPct[3], marginTB: 22 }),
+            simpleCell(v('#12#'), { bold: true, align: AlignmentType.CENTER, widthPct: mainColsPct[4], marginTB: 22 }),
+            simpleCell('', { align: AlignmentType.CENTER, widthPct: mainColsPct[5], marginTB: 22 }),
+            simpleCell('', { align: AlignmentType.CENTER, widthPct: mainColsPct[6], marginTB: 22 }),
           ],
         }),
         new TableRow({
           cantSplit: true,
           children: [
-            simpleCell('Uncharged Profit (for T/L)', { size: SZ_PARTICULARS, widthTwips: mainCols[3], marginTB: 22 }),
-            simpleCell('-', { align: AlignmentType.CENTER, widthTwips: mainCols[4], marginTB: 22 }),
-            simpleCell('-', { align: AlignmentType.CENTER, widthTwips: mainCols[5], marginTB: 22 }),
-            simpleCell('-', { align: AlignmentType.CENTER, widthTwips: mainCols[6], marginTB: 22 }),
+            simpleCell('Uncharged Profit (for T/L)', { size: SZ_PARTICULARS, widthPct: mainColsPct[3], marginTB: 22 }),
+            simpleCell('-', { align: AlignmentType.CENTER, widthPct: mainColsPct[4], marginTB: 22 }),
+            simpleCell('-', { align: AlignmentType.CENTER, widthPct: mainColsPct[5], marginTB: 22 }),
+            simpleCell('-', { align: AlignmentType.CENTER, widthPct: mainColsPct[6], marginTB: 22 }),
           ],
         }),
         new TableRow({
@@ -670,24 +673,24 @@ export function buildICMemoCoreBlocks(
               bold: true,
               columnSpan: 4,
               align: AlignmentType.CENTER,
-              widthTwips: mainCols[0] + mainCols[1] + mainCols[2] + mainCols[3],
+              widthPct: mainColsPct[0] + mainColsPct[1] + mainColsPct[2] + mainColsPct[3],
               marginTB: 25,
             }),
-            simpleCell(v('#25#'), { bold: true, align: AlignmentType.CENTER, widthTwips: mainCols[4], marginTB: 25 }),
-            simpleCell(v('#4#'), { bold: true, align: AlignmentType.CENTER, widthTwips: mainCols[5], marginTB: 25 }),
-            simpleCell(v('#27#'), { bold: true, align: AlignmentType.CENTER, widthTwips: mainCols[6], marginTB: 25 }),
-            simpleCell('', { widthTwips: mainCols[7], marginTB: 25 }),
+            simpleCell(v('#25#'), { bold: true, align: AlignmentType.CENTER, widthPct: mainColsPct[4], marginTB: 25 }),
+            simpleCell(v('#4#'), { bold: true, align: AlignmentType.CENTER, widthPct: mainColsPct[5], marginTB: 25 }),
+            simpleCell(v('#27#'), { bold: true, align: AlignmentType.CENTER, widthPct: mainColsPct[6], marginTB: 25 }),
+            simpleCell('', { widthPct: mainColsPct[7], marginTB: 25 }),
           ],
         }),
       ],
     })
   );
 
-  // Note line
+  // Note line (AutoFit to 100% window width)
   body.push(
     new Table({
-      width: { size: BODY_WIDTH_TWIPS, type: WidthType.DXA },
-      layout: TableLayoutType.FIXED,
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      layout: TableLayoutType.AUTOFIT,
       columnWidths: [BODY_WIDTH_TWIPS],
       rows: [
         new TableRow({
@@ -695,7 +698,7 @@ export function buildICMemoCoreBlocks(
           children: [
             simpleCell(
               `Note: Information Regarding Down payment (deposited Tk.${v('#35#')} Million in A/C: ${v('#36#')} on ${v('#68#')}.)`,
-              { bold: true, size: SZ_BODY, widthTwips: BODY_WIDTH_TWIPS, marginTB: 25 }
+              { bold: true, size: SZ_BODY, widthPct: 100, marginTB: 25 }
             ),
           ],
         }),
@@ -703,8 +706,9 @@ export function buildICMemoCoreBlocks(
     })
   );
 
-  // Key Points
-  const kpCols = pctWidths([5, 42, 11, 5, 22, 15]);
+  // Key Points (AutoFit to 100% window width)
+  const kpColsPct = [5, 42, 11, 5, 22, 15];
+  const kpCols = pctWidths(kpColsPct);
   body.push(
     p([txt('Key Points:', { bold: true, underline: true })], { before: 45, after: 15 }),
     p(
@@ -716,8 +720,8 @@ export function buildICMemoCoreBlocks(
       { before: 15, after: 25 }
     ),
     new Table({
-      width: { size: BODY_WIDTH_TWIPS, type: WidthType.DXA },
-      layout: TableLayoutType.FIXED,
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      layout: TableLayoutType.AUTOFIT,
       columnWidths: kpCols,
       rows: [
         new TableRow({
@@ -727,13 +731,13 @@ export function buildICMemoCoreBlocks(
             simpleCell('Particulars', {
               bold: true,
               columnSpan: 3,
-              widthTwips: kpCols[0] + kpCols[1] + kpCols[2],
+              widthPct: kpColsPct[0] + kpColsPct[1] + kpColsPct[2],
               marginTB: 20,
             }),
             simpleCell('Waiver recommended by:', {
               bold: true,
               columnSpan: 3,
-              widthTwips: kpCols[3] + kpCols[4] + kpCols[5],
+              widthPct: kpColsPct[3] + kpColsPct[4] + kpColsPct[5],
               marginTB: 20,
             }),
           ],
@@ -741,58 +745,58 @@ export function buildICMemoCoreBlocks(
         new TableRow({
           cantSplit: true,
           children: [
-            simpleCell('a.', { widthTwips: kpCols[0], marginTB: 20 }),
-            simpleCell('Total [Profit+ Compensation+ Uncharged Comp.& Profit]', { widthTwips: kpCols[1], marginTB: 20 }),
-            simpleCell(`: ${v('#42#')}`, { bold: true, widthTwips: kpCols[2], marginTB: 20 }),
-            simpleCell('d.', { widthTwips: kpCols[3], marginTB: 20 }),
-            simpleCell('Client', { widthTwips: kpCols[4], marginTB: 20 }),
-            simpleCell(`: ${v('#45#')}`, { bold: true, widthTwips: kpCols[5], marginTB: 20 }),
+            simpleCell('a.', { widthPct: kpColsPct[0], marginTB: 20 }),
+            simpleCell('Total [Profit+ Compensation+ Uncharged Comp.& Profit]', { widthPct: kpColsPct[1], marginTB: 20 }),
+            simpleCell(`: ${v('#42#')}`, { bold: true, widthPct: kpColsPct[2], marginTB: 20 }),
+            simpleCell('d.', { widthPct: kpColsPct[3], marginTB: 20 }),
+            simpleCell('Client', { widthPct: kpColsPct[4], marginTB: 20 }),
+            simpleCell(`: ${v('#45#')}`, { bold: true, widthPct: kpColsPct[5], marginTB: 20 }),
           ],
         }),
         new TableRow({
           cantSplit: true,
           children: [
-            simpleCell('b.', { widthTwips: kpCols[0], marginTB: 20 }),
-            simpleCell('Cost of Fund', { widthTwips: kpCols[1], marginTB: 20 }),
-            simpleCell(`: ${v('#31#')}`, { bold: true, widthTwips: kpCols[2], marginTB: 20 }),
-            simpleCell('e.', { widthTwips: kpCols[3], marginTB: 20 }),
-            simpleCell('Branch', { widthTwips: kpCols[4], marginTB: 20 }),
-            simpleCell(`: ${v('#45#')}`, { bold: true, widthTwips: kpCols[5], marginTB: 20 }),
+            simpleCell('b.', { widthPct: kpColsPct[0], marginTB: 20 }),
+            simpleCell('Cost of Fund', { widthPct: kpColsPct[1], marginTB: 20 }),
+            simpleCell(`: ${v('#31#')}`, { bold: true, widthPct: kpColsPct[2], marginTB: 20 }),
+            simpleCell('e.', { widthPct: kpColsPct[3], marginTB: 20 }),
+            simpleCell('Branch', { widthPct: kpColsPct[4], marginTB: 20 }),
+            simpleCell(`: ${v('#45#')}`, { bold: true, widthPct: kpColsPct[5], marginTB: 20 }),
           ],
         }),
         new TableRow({
           cantSplit: true,
           children: [
-            simpleCell('c.', { rowSpan: 4, widthTwips: kpCols[0], marginTB: 20 }),
-            simpleCell('Maximum Waiver Considering COF [a-b]', { rowSpan: 4, widthTwips: kpCols[1], marginTB: 20 }),
-            simpleCell(`: ${v('#44#')}`, { bold: true, rowSpan: 4, widthTwips: kpCols[2], marginTB: 20 }),
-            simpleCell('f.', { widthTwips: kpCols[3], marginTB: 20 }),
-            simpleCell('SAMD, HO', { widthTwips: kpCols[4], marginTB: 20 }),
-            simpleCell(`: ${v('#47#')}`, { bold: true, widthTwips: kpCols[5], marginTB: 20 }),
+            simpleCell('c.', { rowSpan: 4, widthPct: kpColsPct[0], marginTB: 20 }),
+            simpleCell('Maximum Waiver Considering COF [a-b]', { rowSpan: 4, widthPct: kpColsPct[1], marginTB: 20 }),
+            simpleCell(`: ${v('#44#')}`, { bold: true, rowSpan: 4, widthPct: kpColsPct[2], marginTB: 20 }),
+            simpleCell('f.', { widthPct: kpColsPct[3], marginTB: 20 }),
+            simpleCell('SAMD, HO', { widthPct: kpColsPct[4], marginTB: 20 }),
+            simpleCell(`: ${v('#47#')}`, { bold: true, widthPct: kpColsPct[5], marginTB: 20 }),
           ],
         }),
         new TableRow({
           cantSplit: true,
           children: [
-            simpleCell('g.', { widthTwips: kpCols[3], marginTB: 20 }),
-            simpleCell('HOIC', { widthTwips: kpCols[4], marginTB: 20 }),
-            simpleCell(`: ${v('#47#')}`, { bold: true, widthTwips: kpCols[5], marginTB: 20 }),
+            simpleCell('g.', { widthPct: kpColsPct[3], marginTB: 20 }),
+            simpleCell('HOIC', { widthPct: kpColsPct[4], marginTB: 20 }),
+            simpleCell(`: ${v('#47#')}`, { bold: true, widthPct: kpColsPct[5], marginTB: 20 }),
           ],
         }),
         new TableRow({
           cantSplit: true,
           children: [
-            simpleCell('h.', { widthTwips: kpCols[3], marginTB: 20 }),
-            simpleCell('MEC', { widthTwips: kpCols[4], marginTB: 20 }),
-            simpleCell(`: ${v('#47#')}`, { bold: true, widthTwips: kpCols[5], marginTB: 20 }),
+            simpleCell('h.', { widthPct: kpColsPct[3], marginTB: 20 }),
+            simpleCell('MEC', { widthPct: kpColsPct[4], marginTB: 20 }),
+            simpleCell(`: ${v('#47#')}`, { bold: true, widthPct: kpColsPct[5], marginTB: 20 }),
           ],
         }),
         new TableRow({
           cantSplit: true,
           children: [
-            simpleCell('i.', { widthTwips: kpCols[3], marginTB: 20 }),
-            simpleCell('IC & CD', { widthTwips: kpCols[4], marginTB: 20 }),
-            simpleCell(`: ${v('#47#')}`, { bold: true, widthTwips: kpCols[5], marginTB: 20 }),
+            simpleCell('i.', { widthPct: kpColsPct[3], marginTB: 20 }),
+            simpleCell('IC & CD', { widthPct: kpColsPct[4], marginTB: 20 }),
+            simpleCell(`: ${v('#47#')}`, { bold: true, widthPct: kpColsPct[5], marginTB: 20 }),
           ],
         }),
       ],
@@ -825,11 +829,11 @@ export function buildICMemoCoreBlocks(
     })
   );
 
-  // Section 1
+  // Section 1 (AutoFit to 100% window width)
   body.push(
     new Table({
-      width: { size: BODY_WIDTH_TWIPS, type: WidthType.DXA },
-      layout: TableLayoutType.FIXED,
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      layout: TableLayoutType.AUTOFIT,
       columnWidths: [BODY_WIDTH_TWIPS],
       rows: [
         new TableRow({
@@ -838,7 +842,7 @@ export function buildICMemoCoreBlocks(
             simpleCell(`1. Nature of Business: ${v('#54#')}`, {
               bold: true,
               size: SZ_BODY,
-              widthTwips: BODY_WIDTH_TWIPS,
+              widthPct: 100,
               marginTB: 22,
             }),
           ],
@@ -847,8 +851,9 @@ export function buildICMemoCoreBlocks(
     })
   );
 
-  // Section 2 (matching IC_Memo.pdf Page 1 with 2 spacer rows between Funded and Non Funded)
-  const sec2Cols = pctWidths([14, 17, 10, 11, 11, 10, 17, 10]);
+  // Section 2 (matching IC_Memo.pdf Page 1 with AutoFit to 100% window width)
+  const sec2ColsPct = [14, 17, 10, 11, 11, 10, 17, 10];
+  const sec2Cols = pctWidths(sec2ColsPct);
   body.push(
     p(
       [
@@ -860,76 +865,76 @@ export function buildICMemoCoreBlocks(
       { before: 40, after: 20 }
     ),
     new Table({
-      width: { size: BODY_WIDTH_TWIPS, type: WidthType.DXA },
-      layout: TableLayoutType.FIXED,
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      layout: TableLayoutType.AUTOFIT,
       columnWidths: sec2Cols,
       rows: [
         new TableRow({
           tableHeader: true,
           cantSplit: true,
           children: [
-            simpleCell('Name of the Concern', { bold: true, widthTwips: sec2Cols[0], align: AlignmentType.LEFT, marginTB: 22 }),
-            simpleCell('Mode of Investment', { bold: true, widthTwips: sec2Cols[1], align: AlignmentType.LEFT, marginTB: 22 }),
-            simpleCell('Limit', { bold: true, widthTwips: sec2Cols[2], align: AlignmentType.CENTER, marginTB: 22 }),
-            simpleCell('Outstanding', { bold: true, widthTwips: sec2Cols[3], align: AlignmentType.CENTER, marginTB: 22 }),
-            simpleCell('Validity', { bold: true, widthTwips: sec2Cols[4], align: AlignmentType.CENTER, marginTB: 22 }),
-            simpleCell('Overdue', { bold: true, widthTwips: sec2Cols[5], align: AlignmentType.CENTER, marginTB: 22 }),
+            simpleCell('Name of the Concern', { bold: true, widthPct: sec2ColsPct[0], align: AlignmentType.LEFT, marginTB: 22 }),
+            simpleCell('Mode of Investment', { bold: true, widthPct: sec2ColsPct[1], align: AlignmentType.LEFT, marginTB: 22 }),
+            simpleCell('Limit', { bold: true, widthPct: sec2ColsPct[2], align: AlignmentType.CENTER, marginTB: 22 }),
+            simpleCell('Outstanding', { bold: true, widthPct: sec2ColsPct[3], align: AlignmentType.CENTER, marginTB: 22 }),
+            simpleCell('Validity', { bold: true, widthPct: sec2ColsPct[4], align: AlignmentType.CENTER, marginTB: 22 }),
+            simpleCell('Overdue', { bold: true, widthPct: sec2ColsPct[5], align: AlignmentType.CENTER, marginTB: 22 }),
             simpleCell('Recovery in existing deals till date [Mode wise]', {
               bold: true,
-              widthTwips: sec2Cols[6],
+              widthPct: sec2ColsPct[6],
               align: AlignmentType.CENTER,
               marginTB: 22,
             }),
-            simpleCell('Remarks', { bold: true, widthTwips: sec2Cols[7], align: AlignmentType.LEFT, marginTB: 22 }),
+            simpleCell('Remarks', { bold: true, widthPct: sec2ColsPct[7], align: AlignmentType.LEFT, marginTB: 22 }),
           ],
         }),
         new TableRow({
           cantSplit: true,
           children: [
-            simpleCell(v('#2#'), { bold: true, rowSpan: 4, widthTwips: sec2Cols[0], marginTB: 20 }),
-            simpleCell(`${v('#55#')}\nFunded`, { bold: true, widthTwips: sec2Cols[1], marginTB: 20 }),
-            simpleCell(v('#56#'), { bold: true, align: AlignmentType.CENTER, widthTwips: sec2Cols[2], marginTB: 20 }),
-            simpleCell(v('#25#'), { bold: true, align: AlignmentType.CENTER, widthTwips: sec2Cols[3], marginTB: 20 }),
-            simpleCell(v('#58#'), { bold: true, align: AlignmentType.CENTER, widthTwips: sec2Cols[4], marginTB: 20 }),
-            simpleCell(v('#59#'), { bold: true, align: AlignmentType.CENTER, widthTwips: sec2Cols[5], marginTB: 20 }),
-            simpleCell(v('#60#'), { bold: true, align: AlignmentType.CENTER, widthTwips: sec2Cols[6], marginTB: 20 }),
-            simpleCell(bp?.sec2Remarks || '', { widthTwips: sec2Cols[7], marginTB: 20 }),
+            simpleCell(v('#2#'), { bold: true, rowSpan: 4, widthPct: sec2ColsPct[0], marginTB: 20 }),
+            simpleCell(`${v('#55#')}\nFunded`, { bold: true, widthPct: sec2ColsPct[1], marginTB: 20 }),
+            simpleCell(v('#56#'), { bold: true, align: AlignmentType.CENTER, widthPct: sec2ColsPct[2], marginTB: 20 }),
+            simpleCell(v('#25#'), { bold: true, align: AlignmentType.CENTER, widthPct: sec2ColsPct[3], marginTB: 20 }),
+            simpleCell(v('#58#'), { bold: true, align: AlignmentType.CENTER, widthPct: sec2ColsPct[4], marginTB: 20 }),
+            simpleCell(v('#59#'), { bold: true, align: AlignmentType.CENTER, widthPct: sec2ColsPct[5], marginTB: 20 }),
+            simpleCell(v('#60#'), { bold: true, align: AlignmentType.CENTER, widthPct: sec2ColsPct[6], marginTB: 20 }),
+            simpleCell(bp?.sec2Remarks || '', { widthPct: sec2ColsPct[7], marginTB: 20 }),
           ],
         }),
         new TableRow({
           cantSplit: true,
           children: [
-            simpleCell('', { widthTwips: sec2Cols[1], marginTB: 20 }),
-            simpleCell('', { widthTwips: sec2Cols[2], marginTB: 20 }),
-            simpleCell('', { widthTwips: sec2Cols[3], marginTB: 20 }),
-            simpleCell('', { widthTwips: sec2Cols[4], marginTB: 20 }),
-            simpleCell('', { widthTwips: sec2Cols[5], marginTB: 20 }),
-            simpleCell('', { widthTwips: sec2Cols[6], marginTB: 20 }),
-            simpleCell('', { widthTwips: sec2Cols[7], marginTB: 20 }),
+            simpleCell('', { widthPct: sec2ColsPct[1], marginTB: 20 }),
+            simpleCell('', { widthPct: sec2ColsPct[2], marginTB: 20 }),
+            simpleCell('', { widthPct: sec2ColsPct[3], marginTB: 20 }),
+            simpleCell('', { widthPct: sec2ColsPct[4], marginTB: 20 }),
+            simpleCell('', { widthPct: sec2ColsPct[5], marginTB: 20 }),
+            simpleCell('', { widthPct: sec2ColsPct[6], marginTB: 20 }),
+            simpleCell('', { widthPct: sec2ColsPct[7], marginTB: 20 }),
           ],
         }),
         new TableRow({
           cantSplit: true,
           children: [
-            simpleCell('', { widthTwips: sec2Cols[1], marginTB: 20 }),
-            simpleCell('', { widthTwips: sec2Cols[2], marginTB: 20 }),
-            simpleCell('', { widthTwips: sec2Cols[3], marginTB: 20 }),
-            simpleCell('', { widthTwips: sec2Cols[4], marginTB: 20 }),
-            simpleCell('', { widthTwips: sec2Cols[5], marginTB: 20 }),
-            simpleCell('', { widthTwips: sec2Cols[6], marginTB: 20 }),
-            simpleCell('', { widthTwips: sec2Cols[7], marginTB: 20 }),
+            simpleCell('', { widthPct: sec2ColsPct[1], marginTB: 20 }),
+            simpleCell('', { widthPct: sec2ColsPct[2], marginTB: 20 }),
+            simpleCell('', { widthPct: sec2ColsPct[3], marginTB: 20 }),
+            simpleCell('', { widthPct: sec2ColsPct[4], marginTB: 20 }),
+            simpleCell('', { widthPct: sec2ColsPct[5], marginTB: 20 }),
+            simpleCell('', { widthPct: sec2ColsPct[6], marginTB: 20 }),
+            simpleCell('', { widthPct: sec2ColsPct[7], marginTB: 20 }),
           ],
         }),
         new TableRow({
           cantSplit: true,
           children: [
-            simpleCell('Non Funded', { bold: true, widthTwips: sec2Cols[1], marginTB: 20 }),
-            simpleCell('', { widthTwips: sec2Cols[2], marginTB: 20 }),
-            simpleCell('', { widthTwips: sec2Cols[3], marginTB: 20 }),
-            simpleCell('', { widthTwips: sec2Cols[4], marginTB: 20 }),
-            simpleCell('', { widthTwips: sec2Cols[5], marginTB: 20 }),
-            simpleCell('', { widthTwips: sec2Cols[6], marginTB: 20 }),
-            simpleCell(memo.sec2NonFundedNote || '', { widthTwips: sec2Cols[7], marginTB: 20 }),
+            simpleCell('Non Funded', { bold: true, widthPct: sec2ColsPct[1], marginTB: 20 }),
+            simpleCell('', { widthPct: sec2ColsPct[2], marginTB: 20 }),
+            simpleCell('', { widthPct: sec2ColsPct[3], marginTB: 20 }),
+            simpleCell('', { widthPct: sec2ColsPct[4], marginTB: 20 }),
+            simpleCell('', { widthPct: sec2ColsPct[5], marginTB: 20 }),
+            simpleCell('', { widthPct: sec2ColsPct[6], marginTB: 20 }),
+            simpleCell(memo.sec2NonFundedNote || '', { widthPct: sec2ColsPct[7], marginTB: 20 }),
           ],
         }),
         new TableRow({
@@ -939,15 +944,15 @@ export function buildICMemoCoreBlocks(
               bold: true,
               columnSpan: 2,
               align: AlignmentType.CENTER,
-              widthTwips: sec2Cols[0] + sec2Cols[1],
+              widthPct: sec2ColsPct[0] + sec2ColsPct[1],
               marginTB: 20,
             }),
-            simpleCell(v('#56#'), { bold: true, align: AlignmentType.CENTER, widthTwips: sec2Cols[2], marginTB: 20 }),
-            simpleCell(v('#25#'), { bold: true, align: AlignmentType.CENTER, widthTwips: sec2Cols[3], marginTB: 20 }),
-            simpleCell(v('#58#'), { bold: true, align: AlignmentType.CENTER, widthTwips: sec2Cols[4], marginTB: 20 }),
-            simpleCell(v('#59#'), { bold: true, align: AlignmentType.CENTER, widthTwips: sec2Cols[5], marginTB: 20 }),
-            simpleCell(v('#60#'), { bold: true, align: AlignmentType.CENTER, widthTwips: sec2Cols[6], marginTB: 20 }),
-            simpleCell('', { widthTwips: sec2Cols[7], marginTB: 20 }),
+            simpleCell(v('#56#'), { bold: true, align: AlignmentType.CENTER, widthPct: sec2ColsPct[2], marginTB: 20 }),
+            simpleCell(v('#25#'), { bold: true, align: AlignmentType.CENTER, widthPct: sec2ColsPct[3], marginTB: 20 }),
+            simpleCell(v('#58#'), { bold: true, align: AlignmentType.CENTER, widthPct: sec2ColsPct[4], marginTB: 20 }),
+            simpleCell(v('#59#'), { bold: true, align: AlignmentType.CENTER, widthPct: sec2ColsPct[5], marginTB: 20 }),
+            simpleCell(v('#60#'), { bold: true, align: AlignmentType.CENTER, widthPct: sec2ColsPct[6], marginTB: 20 }),
+            simpleCell('', { widthPct: sec2ColsPct[7], marginTB: 20 }),
           ],
         }),
       ],

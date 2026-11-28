@@ -723,12 +723,12 @@ export function parseBranchProposalFromPdf(
     /^\s*(?:8|9)\b/i
   );
   if (sec7.slice.length > 0) {
-    const primNoteLine = sec7.slice.find((l) => /\ba\.\s*Pri/i.test(l.text));
+    const primNoteLine = sec7.slice.find((l) => /(?:\(\s*i\s*\)|\bi[.)]|\ba\.)\s*Pri/i.test(l.text));
     if (primNoteLine) {
       const m = primNoteLine.text.match(/\b(N\/A|Nil)\b/i);
       if (m) bp.section7PrimaryNote = m[1];
     }
-    const collNoteLine = sec7.slice.find((l) => /\bb\.\s*[,(]*[Co]ll/i.test(l.text));
+    const collNoteLine = sec7.slice.find((l) => /(?:\(\s*ii\s*\)|\bii[.)]|\bb\.)\s*[,(]*C?o?ll/i.test(l.text));
     if (collNoteLine) {
       const m = collNoteLine.text.match(/\b(N\/A|Nil)\b/i);
       if (m) bp.section7CollateralNote = m[1];
@@ -1342,7 +1342,7 @@ export function parseBranchProposalFromStructured(
         const row = grid[r];
         if (!row.some(Boolean)) continue;
         const rowText = row.join(' ');
-        if (/^\s*7\s*\.\s*Securit|Particulars|a\.\s*Primary|b\.\s*Collateral|Total\s+value/i.test(rowText)) {
+        if (/^\s*7\s*\.\s*Securit|Particulars|(?:a\.|\(\s*i\s*\)|i[.)])\s*Primary|(?:b\.|\(\s*ii\s*\)|ii[.)])\s*Collateral|Total\s+value/i.test(rowText)) {
           break;
         }
         bp.section6Rows.push({

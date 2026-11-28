@@ -74,6 +74,56 @@ export async function renderDocxBlobToContainer(
     renderAltChunks: true,
   });
 
+  // Auto-fit only first-page body tables inside the available printable window width
+  const allSections = Array.from(bodyContainer.querySelectorAll<HTMLElement>('section.docx'));
+  const firstPageSec = allSections[0];
+  if (firstPageSec) {
+    const isPage2PlusTbl = (tbl: HTMLTableElement): boolean => {
+      const txt = (tbl.textContent || '').replace(/\s+/g, ' ');
+      return (
+        (/Name of the Banks\/NBFIs/i.test(txt) && /CL Status/i.test(txt)) ||
+        (/With respective unit/i.test(txt) && /With Other Bank/i.test(txt)) ||
+        (/Type of Case/i.test(txt) && /Case No\./i.test(txt)) ||
+        (/Name of the Authority/i.test(txt) && /Objection Status/i.test(txt)) ||
+        /Total value of primary security/i.test(txt) ||
+        /Value of the mortgaged properties/i.test(txt) ||
+        /HO Sanction Reference No\./i.test(txt) ||
+        (/Name of the Directors/i.test(txt) && /Share\s*\(%\)/i.test(txt)) ||
+        (/Name of the bank\/NBFIs/i.test(txt) && /Number of Shares/i.test(txt)) ||
+        (/Gross Sales/i.test(txt) && /Net Worth/i.test(txt))
+      );
+    };
+
+    const page2HeadingRe = /^(?:3\s*[.)]\s*Liability\s+of\s+the\s+Client|4\s*[.)]\s*CIB\s+Status|5\s*[.)]\s*Legal\s+Action)/i;
+    const secContentWidth = firstPageSec.clientWidth || firstPageSec.offsetWidth || 620;
+    const minH = parseFloat(window.getComputedStyle(firstPageSec).minHeight || '0');
+    const firstPageHeightLimit =
+      allSections.length === 1 && Number.isFinite(minH) && minH > 200 ? minH : Infinity;
+
+    const walkers = Array.from(
+      firstPageSec.querySelectorAll<HTMLElement>('p, h1, h2, h3, h4, table')
+    ).filter((el) => !el.closest('header') && !el.closest('footer'));
+
+    for (const el of walkers) {
+      if (el.tagName !== 'TABLE') {
+        const pTxt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (page2HeadingRe.test(pTxt)) break;
+        continue;
+      }
+      const tbl = el as HTMLTableElement;
+      // Ignore nested tables inside another table cell; process top-level first-page tables
+      if (tbl.parentElement?.closest('table')) continue;
+      if (isPage2PlusTbl(tbl)) break;
+      if (firstPageHeightLimit !== Infinity && tbl.offsetTop >= firstPageHeightLimit) break;
+
+      tbl.style.maxWidth = '100%';
+      tbl.style.tableLayout = 'auto';
+      if (tbl.offsetWidth > secContentWidth) {
+        tbl.style.width = '100%';
+      }
+    }
+  }
+
   if (options?.forPdfCapture) {
     const wrapper = bodyContainer.querySelector<HTMLElement>('.docx-wrapper');
     if (wrapper) {

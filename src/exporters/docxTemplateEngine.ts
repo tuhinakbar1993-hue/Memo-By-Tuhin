@@ -516,7 +516,7 @@ function isSectionBoundaryText(text: string): boolean {
     return true;
   }
   if (
-    /^(?:[bc]\.\s*(?:Investment\s+was\s+not\s+created|The\s+client\s+is\s+not\s+a\s+willful)|(?:4|5)[.)]\s*(?:Investment\s+was\s+not\s+created|The\s+client\s+is\s+not\s+a\s+willful)|c\.\s*Others\s*:?)/i.test(
+    /^(?:[bc]\.\s*(?:Investment\s+was\s+not\s+created|The\s+client\s+is\s+not\s+a\s+willful)|(?:4|5)[.)]\s*(?:Investment\s+was\s+not\s+created|The\s+client\s+is\s+not\s+a\s+willful)|(?:\(\s*(?:c|iii)\s*\)|(?:c|iii)[.)])\s*Others\s*:?)/i.test(
       t
     )
   ) {
@@ -816,6 +816,315 @@ function ensureTableFormattingPreserved(tbl: Element, xmlDoc: Document) {
   }
 }
 
+function getAttrIgnoreNs(el: Element, localAttr: string): string | null {
+  return el.getAttribute(`w:${localAttr}`) ?? el.getAttribute(localAttr);
+}
+
+function isKeyPointsParticularsTable(tableText: string): boolean {
+  return (
+    (/Particulars/i.test(tableText) && /Waiver\s+recommended\s+by/i.test(tableText)) ||
+    (/Cost\s+of\s+Fund/i.test(tableText) && /Maximum\s+Waiver/i.test(tableText))
+  );
+}
+
+/**
+ * Protects Column 3 (grid col index 2) of rows beginning with a., b., or c.
+ * inside the Key Points ("Particulars" | "Waiver recommended by:") table so that
+ * existing data from the uploaded default IC Memo Format stays 100% untouched.
+ */
+function collectKeyPointsThirdColumnParagraphs(xmlDoc: Document): Set<Element> {
+  const protectedParas = new Set<Element>();
+  const tables = Array.from(xmlDoc.getElementsByTagNameNS(W_NS, 'tbl'));
+
+  for (const tbl of tables) {
+    const trs = directChildren(tbl, 'tr');
+    const rowStrings = trs.map((tr) =>
+      directChildren(tr, 'tc').map((tc) => getCellPlainText(tc)).join(' | ')
+    );
+    const tableText = rowStrings.join(' | ');
+    if (!isKeyPointsParticularsTable(tableText)) continue;
+
+    let activeABCVerticalMergeCol2 = false;
+
+    for (const tr of trs) {
+      const tcs = directChildren(tr, 'tc');
+      let gridCol = 0;
+      let col0Text = '';
+      let col1Text = '';
+      let col2Tc: Element | null = null;
+      let col2HasVMergeContinue = false;
+      let col2IsVMergeRestart = false;
+
+      for (const tc of tcs) {
+        const tcPr = directChildren(tc, 'tcPr')[0] ?? null;
+        const gridSpanEl = tcPr ? directChildren(tcPr, 'gridSpan')[0] : null;
+        const spanRaw = gridSpanEl ? Number(getAttrIgnoreNs(gridSpanEl, 'val')) : 1;
+        const span = Number.isFinite(spanRaw) && spanRaw > 1 ? spanRaw : 1;
+
+        const vMergeEl = tcPr ? directChildren(tcPr, 'vMerge')[0] : null;
+        const vMergeVal = vMergeEl ? (getAttrIgnoreNs(vMergeEl, 'val') ?? 'continue') : null;
+
+        const cellTxt = getCellPlainText(tc).trim();
+        if (gridCol === 0) col0Text = cellTxt;
+        if (gridCol <= 1 && gridCol + span > 1) col1Text = cellTxt;
+
+        // Column 3 corresponds to 0-based grid column index 2
+        if (gridCol <= 2 && gridCol + span > 2) {
+          col2Tc = tc;
+          if (vMergeEl) {
+            if (vMergeVal === 'restart') col2IsVMergeRestart = true;
+            else col2HasVMergeContinue = true;
+          }
+        }
+        gridCol += span;
+      }
+
+      const startsWithABC =
+        /^[abc]\.?$/i.test(col0Text) ||
+        /^[abc]\.\s*\S/i.test(col0Text) ||
+        (/^[abc]\./i.test(col0Text) && /(?:Total\s*\[|Cost\s+of\s+Fund|Maximum\s+Waiver)/i.test(col1Text || col0Text));
+
+      if (startsWithABC) {
+        activeABCVerticalMergeCol2 = col2IsVMergeRestart;
+        if (col2Tc) {
+          for (const pEl of Array.from(col2Tc.getElementsByTagNameNS(W_NS, 'p'))) {
+            protectedParas.add(pEl);
+          }
+        }
+      } else if (col2HasVMergeContinue && activeABCVerticalMergeCol2 && col2Tc) {
+        for (const pEl of Array.from(col2Tc.getElementsByTagNameNS(W_NS, 'p'))) {
+          protectedParas.add(pEl);
+        }
+      } else {
+        activeABCVerticalMergeCol2 = false;
+      }
+    }
+  }
+
+  return protectedParas;
+}
+
+function getPrintableBodyWidthTwips(xmlDoc: Document): number {
+  const body = firstDescendant(xmlDoc.documentElement, 'body');
+  const sectPr = body ? directChildren(body, 'sectPr')[0] : firstDescendant(xmlDoc.documentElement, 'sectPr');
+  if (!sectPr) return 9026;
+  const pgSz = directChildren(sectPr, 'pgSz')[0];
+  const pgMar = directChildren(sectPr, 'pgMar')[0];
+  const pgW = Number(pgSz ? getAttrIgnoreNs(pgSz, 'w') : 11906) || 11906;
+  const left = Number(pgMar ? getAttrIgnoreNs(pgMar, 'left') : 1440) || 1440;
+  const right = Number(pgMar ? getAttrIgnoreNs(pgMar, 'right') : 1440) || 1440;
+  return Math.max(4000, pgW - left - right);
+}
+
+function paragraphTriggersPageBreak(pEl: Element): { before: boolean; after: boolean } {
+  const pPr = directChildren(pEl, 'pPr')[0] ?? null;
+  let before = false;
+  if (pPr) {
+    const pbb = directChildren(pPr, 'pageBreakBefore')[0];
+    if (pbb) {
+      const val = getAttrIgnoreNs(pbb, 'val');
+      if (val !== '0' && val !== 'false') {
+        before = true;
+      }
+    }
+    if (directChildren(pPr, 'sectPr')[0]) {
+      return { before, after: true };
+    }
+  }
+  const brs = Array.from(pEl.getElementsByTagNameNS(W_NS, 'br'));
+  const hasPageBr = brs.some((br) => getAttrIgnoreNs(br, 'type') === 'page');
+  return { before, after: hasPageBr };
+}
+
+function collectFirstPageTables(xmlDoc: Document): Set<Element> {
+  const firstPage = new Set<Element>();
+  const body = firstDescendant(xmlDoc.documentElement, 'body');
+  if (!body) return firstPage;
+
+  const isDefinitelyPage2PlusTable = (tbl: Element): boolean => {
+    const txt = Array.from(tbl.getElementsByTagNameNS(W_NS, 'p'))
+      .map((p) => getParagraphPlainText(p))
+      .join(' ');
+    return (
+      (/Name of the Banks\/NBFIs/i.test(txt) && /CL Status/i.test(txt)) ||
+      (/With respective unit/i.test(txt) && /With Other Bank/i.test(txt)) ||
+      (/Type of Case/i.test(txt) && /Case No\./i.test(txt)) ||
+      (/Name of the Authority/i.test(txt) && /Objection Status/i.test(txt)) ||
+      /Total value of primary security/i.test(txt) ||
+      /Value of the mortgaged properties/i.test(txt) ||
+      /HO Sanction Reference No\./i.test(txt) ||
+      (/Name of the Directors/i.test(txt) && /Share\s*\(%\)/i.test(txt)) ||
+      (/Name of the bank\/NBFIs/i.test(txt) && /Number of Shares/i.test(txt)) ||
+      (/Gross Sales/i.test(txt) && /Net Worth/i.test(txt))
+    );
+  };
+
+  for (let i = 0; i < body.childNodes.length; i++) {
+    const node = body.childNodes[i];
+    if (node.nodeType !== 1) continue;
+    const el = node as Element;
+
+    if (el.localName === 'tbl') {
+      if (isDefinitelyPage2PlusTable(el)) break;
+      firstPage.add(el);
+      continue;
+    }
+
+    if (el.localName === 'p') {
+      const pTxt = getParagraphPlainText(el).replace(/\s+/g, ' ').trim();
+      if (/^(?:3\s*[.)]\s*Liability\s+of\s+the\s+Client|4\s*[.)]\s*CIB\s+Status|5\s*[.)]\s*Legal\s+Action)/i.test(pTxt)) {
+        break;
+      }
+      const br = paragraphTriggersPageBreak(el);
+      if (br.before || br.after) break;
+    } else if (el.localName === 'sdt') {
+      const innerTbls = Array.from(el.getElementsByTagNameNS(W_NS, 'tbl'));
+      for (const tbl of innerTbls) {
+        if (isDefinitelyPage2PlusTable(tbl)) return firstPage;
+        firstPage.add(tbl);
+      }
+      const innerPs = Array.from(el.getElementsByTagNameNS(W_NS, 'p'));
+      for (const pEl of innerPs) {
+        const br = paragraphTriggersPageBreak(pEl);
+        if (br.before || br.after) return firstPage;
+      }
+    }
+  }
+
+  return firstPage;
+}
+
+/**
+ * Configures a Page 1 table to AutoFit automatically within the available window width,
+ * preserving existing borders, fonts, margins, cell colors, and column proportions.
+ */
+function ensureFirstPageTableAutoFit(tbl: Element, xmlDoc: Document, printableWidthTwips: number) {
+  let tblPr = directChildren(tbl, 'tblPr')[0] ?? null;
+  if (!tblPr) {
+    tblPr = xmlDoc.createElementNS(W_NS, 'w:tblPr');
+    tbl.insertBefore(tblPr, tbl.firstChild);
+  }
+
+  // Force AutoFit layout instead of fixed horizontal overflow
+  let layoutEl = directChildren(tblPr, 'tblLayout')[0] ?? null;
+  if (!layoutEl) {
+    layoutEl = xmlDoc.createElementNS(W_NS, 'w:tblLayout');
+    tblPr.appendChild(layoutEl);
+  }
+  layoutEl.setAttribute('w:type', 'autofit');
+
+  // Clamp table indentation so table never pushes past right page boundary
+  const tblIndEl = directChildren(tblPr, 'tblInd')[0] ?? null;
+  if (tblIndEl) {
+    const indW = Number(getAttrIgnoreNs(tblIndEl, 'w')) || 0;
+    const indType = getAttrIgnoreNs(tblIndEl, 'type') ?? 'dxa';
+    if (indW < 0 || (indType === 'dxa' && indW > 240)) {
+      tblIndEl.setAttribute('w:w', '0');
+      tblIndEl.setAttribute('w:type', 'dxa');
+    }
+  }
+
+  // Read original tblGrid column widths as baseline
+  const tblGrid = directChildren(tbl, 'tblGrid')[0] ?? null;
+  const gridCols = tblGrid ? directChildren(tblGrid, 'gridCol') : [];
+  const origGridWidths = gridCols.map((gc) => Math.max(0, Number(getAttrIgnoreNs(gc, 'w')) || 0));
+  const origGridSum = origGridWidths.reduce((a, b) => a + b, 0);
+
+  // Compute target percentage (OOXML pct: 5000 = 100%)
+  let tblWEl = directChildren(tblPr, 'tblW')[0] ?? null;
+  const rawType = tblWEl ? (getAttrIgnoreNs(tblWEl, 'type') ?? 'dxa').toLowerCase() : '';
+  const rawW = tblWEl ? Number(getAttrIgnoreNs(tblWEl, 'w')) || 0 : 0;
+
+  let targetTblPct = 5000;
+  if (rawType === 'pct' && rawW > 0) {
+    targetTblPct = rawW >= 3750 ? 5000 : Math.max(1500, Math.min(5000, rawW));
+  } else if (rawType === 'dxa' && rawW > 0) {
+    targetTblPct =
+      rawW >= printableWidthTwips * 0.75 || rawW > printableWidthTwips
+        ? 5000
+        : Math.max(1500, Math.min(5000, Math.round((rawW / printableWidthTwips) * 5000)));
+  } else if (origGridSum > 0 && origGridSum < printableWidthTwips * 0.75) {
+    targetTblPct = Math.max(1500, Math.min(5000, Math.round((origGridSum / printableWidthTwips) * 5000)));
+  }
+
+  if (!tblWEl) {
+    tblWEl = xmlDoc.createElementNS(W_NS, 'w:tblW');
+    tblPr.insertBefore(tblWEl, tblPr.firstChild);
+  }
+  tblWEl.setAttribute('w:w', String(targetTblPct));
+  tblWEl.setAttribute('w:type', 'pct');
+
+  const targetTwips = Math.round((targetTblPct / 5000) * printableWidthTwips);
+
+  // Proportionally scale <w:gridCol> widths so sum never exceeds available window width
+  if (gridCols.length > 0 && origGridSum > 0 && (origGridSum > targetTwips || (targetTblPct === 5000 && origGridSum !== targetTwips))) {
+    const scale = targetTwips / origGridSum;
+    let running = 0;
+    for (let i = 0; i < gridCols.length; i++) {
+      const scaled =
+        i === gridCols.length - 1
+          ? Math.max(120, targetTwips - running)
+          : Math.max(120, Math.round(origGridWidths[i] * scale));
+      gridCols[i].setAttribute('w:w', String(scaled));
+      running += scaled;
+    }
+  }
+
+  // Convert fixed/overflowing cell widths to proportional pct (<= 5000) so Word AutoFit stays clean
+  const trs = directChildren(tbl, 'tr');
+  for (const tr of trs) {
+    let trPr = directChildren(tr, 'trPr')[0] ?? null;
+    if (!trPr) {
+      trPr = xmlDoc.createElementNS(W_NS, 'w:trPr');
+      tr.insertBefore(trPr, tr.firstChild);
+    }
+    if (!directChildren(trPr, 'cantSplit')[0]) {
+      trPr.appendChild(xmlDoc.createElementNS(W_NS, 'w:cantSplit'));
+    }
+
+    const tcs = directChildren(tr, 'tc');
+    const rowTcMeta = tcs.map((tc) => {
+      const tcPr = directChildren(tc, 'tcPr')[0] ?? null;
+      const tcWEl = tcPr ? directChildren(tcPr, 'tcW')[0] ?? null : null;
+      const t = tcWEl ? (getAttrIgnoreNs(tcWEl, 'type') ?? 'dxa').toLowerCase() : '';
+      const w = tcWEl ? Number(getAttrIgnoreNs(tcWEl, 'w')) || 0 : 0;
+      const gridSpanEl = tcPr ? directChildren(tcPr, 'gridSpan')[0] : null;
+      const span = Math.max(1, Number(gridSpanEl ? getAttrIgnoreNs(gridSpanEl, 'val') : 1) || 1);
+      return { tc, tcWEl, type: t, w, span };
+    });
+
+    const dxaSum = rowTcMeta.reduce((acc, m) => acc + (m.type === 'dxa' && m.w > 0 ? m.w : 0), 0);
+    const pctSum = rowTcMeta.reduce((acc, m) => acc + (m.type === 'pct' && m.w > 0 ? m.w : 0), 0);
+
+    if (dxaSum > 0 && rowTcMeta.every((m) => m.type !== 'pct')) {
+      let runningPct = 0;
+      for (let idx = 0; idx < rowTcMeta.length; idx++) {
+        const m = rowTcMeta[idx];
+        if (!m.tcWEl || m.w <= 0) continue;
+        const pct =
+          idx === rowTcMeta.length - 1
+            ? Math.max(100, 5000 - runningPct)
+            : Math.max(100, Math.round((m.w / dxaSum) * 5000));
+        m.tcWEl.setAttribute('w:w', String(Math.min(5000, pct)));
+        m.tcWEl.setAttribute('w:type', 'pct');
+        runningPct += pct;
+      }
+    } else if (pctSum > 5000) {
+      let runningPct = 0;
+      for (let idx = 0; idx < rowTcMeta.length; idx++) {
+        const m = rowTcMeta[idx];
+        if (!m.tcWEl || m.type !== 'pct' || m.w <= 0) continue;
+        const pct =
+          idx === rowTcMeta.length - 1
+            ? Math.max(100, 5000 - runningPct)
+            : Math.max(100, Math.round((m.w / pctSum) * 5000));
+        m.tcWEl.setAttribute('w:w', String(pct));
+        runningPct += pct;
+      }
+    }
+  }
+}
+
 /**
  * Structural & label-based population for uploaded .docx templates that do not use explicit #code# tokens
  * (or for mixed/untokenized sections and tables in a Bank Memo template).
@@ -909,31 +1218,37 @@ function applyStructuralPopulations(
       continue;
     }
 
-    // 7a / 7b / 7c Notes & Collateral Schedules
-    if (/^a\.\s*Primary\s*:/i.test(normText) && nonEmpty(bp?.section7PrimaryNote)) {
+    // 7a / 7b / 7c Notes & Collateral Schedules (supporting both a./b./c. and (i)/(ii)/(iii))
+    if (/^(?:\(\s*(?:a|i)\s*\)|(?:a|i)[.)])\s*Primary\s*:?/i.test(normText) && nonEmpty(bp?.section7PrimaryNote)) {
       setParagraphValueAfterColon(xmlDoc, pEl, bp!.section7PrimaryNote);
       continue;
     }
-    if (/^b\.\s*Collateral\s*:/i.test(normText)) {
+    if (/^(?:\(\s*(?:b|ii)\s*\)|(?:b|ii)[.)])\s*Collateral\s*:?/i.test(normText)) {
       if (nonEmpty(bp?.section7CollateralNote)) {
         setParagraphValueAfterColon(xmlDoc, pEl, bp!.section7CollateralNote);
       }
       if (bp?.section7CollateralSchedules && bp.section7CollateralSchedules.length > 0) {
         const subParas = collectContiguousSubParagraphs(pEl);
-        let schedIdx = 0;
-        for (const subP of subParas) {
-          if (schedIdx >= bp.section7CollateralSchedules.length) break;
-          const sTxt = getParagraphPlainText(subP).trim();
-          if (/^c\.\s*Others/i.test(sTxt)) break;
-          if (/^Schedule[-\s]*\d+/i.test(sTxt)) {
-            setParagraphTextPreservingStyle(xmlDoc, subP, bp.section7CollateralSchedules[schedIdx]);
-            schedIdx++;
-          }
+        const schedParagraphs = subParas.filter((sp) => {
+          const sTxt = getParagraphPlainText(sp).trim();
+          return (
+            sTxt !== '' &&
+            !/^(?:\(\s*(?:c|iii)\s*\)|(?:c|iii)[.)])\s*Others/i.test(sTxt) &&
+            /^(?:Schedule[-\s]*\d+|\d+[.)]\s+)/i.test(sTxt)
+          );
+        });
+        if (schedParagraphs.length > 0) {
+          populateSubParagraphLines(xmlDoc, pEl, schedParagraphs, bp.section7CollateralSchedules, '180');
+        } else {
+          const nonBoundary = subParas.filter(
+            (sp) => !/^(?:\(\s*(?:c|iii)\s*\)|(?:c|iii)[.)])\s*Others/i.test(getParagraphPlainText(sp).trim())
+          );
+          populateSubParagraphLines(xmlDoc, pEl, nonBoundary, bp.section7CollateralSchedules, '180');
         }
       }
       continue;
     }
-    if (/^c\.\s*Others\s*:?/i.test(normText) && nonEmpty(memo.sec7OthersNote)) {
+    if (/^(?:\(\s*(?:c|iii)\s*\)|(?:c|iii)[.)])\s*Others\s*:?/i.test(normText) && nonEmpty(memo.sec7OthersNote)) {
       const subParas = collectContiguousSubParagraphs(pEl);
       const customLines = memo.sec7OthersNote
         .replace(/\r\n/g, '\n')
@@ -1187,10 +1502,16 @@ function applyStructuralPopulations(
     }
   }
 
-  // 2. Process all tables in document
+  // 2. Process all tables in document (AutoFit Page 1 tables to window width; preserve Page 2+ layout)
+  const firstPageTables = collectFirstPageTables(xmlDoc);
+  const printableWidthTwips = getPrintableBodyWidthTwips(xmlDoc);
   const tables = Array.from(xmlDoc.getElementsByTagNameNS(W_NS, 'tbl'));
   for (const tbl of tables) {
-    ensureTableFormattingPreserved(tbl, xmlDoc);
+    if (firstPageTables.has(tbl)) {
+      ensureFirstPageTableAutoFit(tbl, xmlDoc, printableWidthTwips);
+    } else {
+      ensureTableFormattingPreserved(tbl, xmlDoc);
+    }
     const trs = directChildren(tbl, 'tr');
     if (trs.length === 0) continue;
 
@@ -1354,22 +1675,16 @@ function applyStructuralPopulations(
       continue;
     }
 
-    // E. Key Points Table
-    if (/Cost of Fund/i.test(tableText) && /Maximum Waiver/i.test(tableText)) {
+    // E. Key Points Table (Preserve 3rd-column data of rows a., b., c. strictly from uploaded default format)
+    if (isKeyPointsParticularsTable(tableText)) {
       for (const row of matrix) {
         for (let ci = 0; ci < row.length - 1; ci++) {
-          const label = row[ci].text;
+          const label = row[ci].text.replace(/\s*:\s*$/, '').replace(/\s+/g, ' ').trim();
           const next = row[ci + 1];
           if (!next || next.hasTokens) continue;
-          if (/Total\s*\[Profit/i.test(label) && nonEmpty(ph['#42#'])) {
-            setCellTextPreservingFormat(xmlDoc, next.tc, `: ${ph['#42#']}`);
-          } else if (/^Cost of Fund$/i.test(label) && nonEmpty(ph['#31#'])) {
-            setCellTextPreservingFormat(xmlDoc, next.tc, `: ${ph['#31#']}`);
-          } else if (/Maximum Waiver/i.test(label) && nonEmpty(ph['#44#'])) {
-            setCellTextPreservingFormat(xmlDoc, next.tc, `: ${ph['#44#']}`);
-          } else if (/^(Client|Branch)$/i.test(label) && nonEmpty(ph['#45#'])) {
+          if (/^(Client|Branch)$/i.test(label) && nonEmpty(ph['#45#'])) {
             setCellTextPreservingFormat(xmlDoc, next.tc, `: ${ph['#45#']}`);
-          } else if (/^(SAMD,\s*HO|HOIC|MEC|IC\s*&\s*CD)$/i.test(label) && nonEmpty(ph['#47#'])) {
+          } else if (/^SAMD,\s*HO$/i.test(label) && nonEmpty(ph['#47#'])) {
             setCellTextPreservingFormat(xmlDoc, next.tc, `: ${ph['#47#']}`);
           }
         }
@@ -1548,14 +1863,15 @@ function applyStructuralPopulations(
     }
 
     // G6. Section 7 Primary Security Table
-    if (/Total value of primary security/i.test(tableText)) {
+    if (/Total value of primary security/i.test(tableText) || (/Hypothecation/i.test(tableText) && /Particulars/i.test(tableText))) {
       const totalIdx = matrix.findIndex((r) => /Total value of primary security/i.test(r[0]?.text ?? ''));
-      if (bp?.section7PrimaryRows && bp.section7PrimaryRows.length > 0 && totalIdx > 1) {
+      const dataEnd = totalIdx !== -1 ? totalIdx : matrix.length;
+      if (bp?.section7PrimaryRows && bp.section7PrimaryRows.length > 0 && dataEnd > 1) {
         populateTableDataRowsPreservingFormat(
           xmlDoc,
           tbl,
           1,
-          totalIdx,
+          dataEnd,
           bp.section7PrimaryRows.map((r) => [r.particulars, r.value]),
           true
         );
@@ -1991,10 +2307,16 @@ export async function populateDocxTemplate(
     const xmlDeclMatch = origXmlStr.match(/^<\?xml[^?]*\?>\s*/i);
     const xmlDoc = parser.parseFromString(origXmlStr, 'application/xml');
 
+    const protectedParagraphs =
+      xp === 'word/document.xml'
+        ? collectKeyPointsThirdColumnParagraphs(xmlDoc)
+        : new Set<Element>();
+
     const replacedTokensMap = new Map<Element, Set<string>>();
     const allParagraphs = Array.from(xmlDoc.getElementsByTagNameNS(W_NS, 'p'));
 
     for (const pEl of allParagraphs) {
+      if (protectedParagraphs.has(pEl)) continue;
       const pText = getParagraphPlainText(pEl);
       if (hasAnyKnownToken(pText, allTokenKeys)) {
         const replaced = replaceTokensInParagraph(xmlDoc, pEl, allTokenMap);
@@ -2286,9 +2608,18 @@ export function renderTemplatePreviewBlocks(
       return { type: 'paragraph', text };
     }
 
-    const rows = (block.rows || []).map((r) =>
-      r.map((cellText) => applyPreviewReplacements(cellText, allTokenMap))
-    );
+    const rawRows = block.rows || [];
+    const rawTableStr = rawRows.map((r) => r.join(' ')).join(' ');
+    const isKeyPointsTbl = isKeyPointsParticularsTable(rawTableStr);
+
+    const rows = rawRows.map((r) => {
+      const col0 = (r[0] || '').trim();
+      const protectThirdCol = isKeyPointsTbl && (/^[abc]\.?$/i.test(col0) || /^[abc]\.\s*\S/i.test(col0));
+      return r.map((cellText, cIdx) => {
+        if (protectThirdCol && cIdx === 2) return cellText;
+        return applyPreviewReplacements(cellText, allTokenMap);
+      });
+    });
     const tableStr = rows.map((r) => r.join(' ')).join(' ');
     if (
       /Name of the Authority/i.test(tableStr) &&

@@ -1175,7 +1175,7 @@ export const StageMemoTab: React.FC<StageMemoTabProps> = ({
             </div>
 
             {/* Stage Metadata Table */}
-            <table className="w-[78%] table-fixed text-[10pt] border border-black">
+            <table className="ic-page1-autofit w-[78%] text-[10pt] border border-black">
               <colgroup>
                 <col className="w-[44%]" />
                 <col className="w-[5%]" />
