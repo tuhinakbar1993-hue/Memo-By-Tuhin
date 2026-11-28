@@ -342,9 +342,10 @@ export async function prepareBranchProposalSource(file: File): Promise<BranchPro
 
     // PDF: reuse cached rawText if already parsed and render JPEG page images in parallel
     let rawText = getCachedParse<string>('bp_raw', file);
+    const hasRichCachedText = typeof rawText === 'string' && rawText.trim().length >= 800;
     const [extractedText, rendered] = await Promise.all([
       rawText === undefined ? extractPdfLines(file).then((r) => r.rawText) : Promise.resolve(rawText),
-      renderPdfPagesToImages(file, 840, 12),
+      renderPdfPagesToImages(file, hasRichCachedText ? 760 : 880, hasRichCachedText ? 10 : 12, hasRichCachedText ? 0.52 : 0.6),
     ]);
     if (rawText === undefined) {
       rawText = extractedText;
@@ -372,16 +373,11 @@ export async function prepareBranchProposalSource(file: File): Promise<BranchPro
  * AI section generation has near-zero document preparation latency.
  */
 export function warmBranchProposalSource(file: File): void {
-  const trigger = () => {
+  setTimeout(() => {
     void prepareBranchProposalSource(file).catch(() => {
       // Ignore background warmup failures; on-demand call handles errors cleanly
     });
-  };
-  if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
-    window.requestIdleCallback(trigger);
-  } else {
-    setTimeout(trigger, 0);
-  }
+  }, 0);
 }
 
 /**

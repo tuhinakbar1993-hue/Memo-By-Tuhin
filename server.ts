@@ -759,6 +759,25 @@ const SYNTHESIS_CONTEXT_SECTIONS = new Set<ScrutinySectionKey>([
   'sec13BranchRecommendation',
 ]);
 
+function compactPlainRecord(input: unknown): Record<string, unknown> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
+    if (typeof v === 'string') {
+      const trimmed = v.trim();
+      if (trimmed !== '') out[k] = trimmed;
+    } else if (Array.isArray(v)) {
+      if (v.length > 0) out[k] = v;
+    } else if (v && typeof v === 'object') {
+      const nested = compactPlainRecord(v);
+      if (Object.keys(nested).length > 0) out[k] = nested;
+    } else if (v !== undefined && v !== null) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
 function buildCompactSectionContext(
   section: ScrutinySectionKey,
   context?: Record<string, unknown>
@@ -767,13 +786,13 @@ function buildCompactSectionContext(
 
   if (section === 'samdObservation') {
     const { branchProposal: _omitBp, ...rest } = context;
-    return JSON.stringify(rest);
+    return JSON.stringify(compactPlainRecord(rest));
   }
 
   if (SYNTHESIS_CONTEXT_SECTIONS.has(section)) {
     return JSON.stringify({
-      placeholders: context.placeholders ?? {},
-      extractedSummaries: context.extractedSummaries ?? {},
+      placeholders: compactPlainRecord(context.placeholders),
+      extractedSummaries: compactPlainRecord(context.extractedSummaries),
     });
   }
 
@@ -1006,18 +1025,39 @@ async function runWithConcurrency<T>(
   await Promise.all(runners);
 }
 
+const FLASH_LITE_PRIMARY_SECTIONS = new Set<ScrutinySectionKey>([
+  'sec1NatureOfBusiness',
+  'sec2LiabilityOurBank',
+  'sec3LiabilityOtherUnits',
+  'sec5LegalAction',
+  'sec6AuditCompliance',
+  'sec9HoSanctions',
+  'sec10ClientParticulars',
+  'sec11Financials',
+  'sec14IccdRecommendation',
+]);
+
+function getPreferredModelForSection(section: ScrutinySectionKey): SupportedScrutinyModel {
+  return FLASH_LITE_PRIMARY_SECTIONS.has(section) ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen';
+}
+
 async function executeWithModelFallback<T>(
   runner: (model: SupportedScrutinyModel) => Promise<T>,
-  shouldStop?: () => boolean
+  shouldStop?: () => boolean,
+  preferredModel?: SupportedScrutinyModel
 ): Promise<T> {
   const maxPasses = 4;
   let lastErr: unknown;
+  const orderedModels: SupportedScrutinyModel[] =
+    preferredModel === 'gemini-3.1-flash-lite'
+      ? ['gemini-3.1-flash-lite', 'gemini-4-hydrogen']
+      : [...FREE_TIER_MODELS];
 
   for (let pass = 0; pass < maxPasses; pass++) {
     const now = Date.now();
-    const active = FREE_TIER_MODELS.filter((m) => (modelCooldownUntil.get(m) ?? 0) <= now);
+    const active = orderedModels.filter((m) => (modelCooldownUntil.get(m) ?? 0) <= now);
     const candidates: SupportedScrutinyModel[] =
-      active.length > 0 ? active : [...FREE_TIER_MODELS];
+      active.length > 0 ? active : orderedModels;
 
     let sawTransientRateBurst = false;
 
@@ -1132,11 +1172,21 @@ async function scrutinizeSingleSection(
     }
   }
 
+  // For SAMD synthesis, when structured extracted sections + readable Branch Proposal text already exist,
+  // avoid re-uploading 10-14 full page images so synthesis completes in ~1-2s with identical accuracy.
+  const hasRichSamdContext =
+    section === 'samdObservation' &&
+    source.rawText.trim().length >= 500 &&
+    Boolean(
+      context &&
+        (context.sec7Security || context.sec4CibStatus || context.justificationLines)
+    );
+
   const parts: Array<
     | { inlineData: { mimeType: string; data: string } }
     | { text: string }
   > = [
-    ...source.imageParts,
+    ...(hasRichSamdContext ? [] : source.imageParts),
     {
       text: `${prompt}
 
@@ -1161,7 +1211,8 @@ ${compactContext}`,
           responseSchema: schema,
         }),
       }),
-    shouldStop
+    shouldStop,
+    getPreferredModelForSection(section)
   );
 
   const rawJson = stripJsonFences(response.text ?? '{}');
@@ -1462,6 +1513,33 @@ async function startServer() {
         }
       };
 
+      const SAMD_PREREQ_SECTIONS = new Set<ScrutinySectionKey>([
+        'justification',
+        'sec4CibStatus',
+        'sec5LegalAction',
+        'sec7Security',
+        'sec8SourceOfRepayment',
+        'sec10ClientParticulars',
+        'sec13BranchRecommendation',
+        'sec14IccdRecommendation',
+      ]);
+      const pendingSamdPrereqs = new Set<ScrutinySectionKey>(
+        independentQueue.filter((s) => SAMD_PREREQ_SECTIONS.has(s))
+      );
+      let samdPromise: Promise<void> | null = null;
+
+      const maybeStartSamdEarly = () => {
+        if (includesSamd && !samdPromise && pendingSamdPrereqs.size === 0 && !clientClosed) {
+          samdPromise = runSamdObservation();
+        }
+      };
+
+      const markSamdPrereqDone = (section: ScrutinySectionKey) => {
+        if (pendingSamdPrereqs.delete(section)) {
+          maybeStartSamdEarly();
+        }
+      };
+
       const emitEvaluatedSection = (
         section: ScrutinySectionKey,
         evaluated: {
@@ -1478,6 +1556,7 @@ async function startServer() {
           insufficient: evaluated.insufficient,
           insufficientReason: evaluated.insufficientReason,
         });
+        markSamdPrereqDone(section);
       };
 
       // Step 1: Serve any already-cached unchanged sections immediately
@@ -1493,30 +1572,60 @@ async function startServer() {
         }
       }
 
-      // Step 2: Partition uncached sections into 4 balanced streaming groups (+ concurrent SAMD)
-      // Halves multimodal image upload pressure & prevents RPM/TPM burst 429s while streaming every section live.
-      const PARALLEL_GROUPS: ScrutinySectionKey[][] = [
-        ['justification', 'sec1NatureOfBusiness', 'sec8SourceOfRepayment'],
-        ['branchVisit', 'sec13BranchRecommendation', 'sec14IccdRecommendation'],
-        ['sec2LiabilityOurBank', 'sec3LiabilityOtherUnits', 'sec4CibStatus', 'sec5LegalAction', 'sec6AuditCompliance'],
-        ['sec7Security', 'sec9HoSanctions', 'sec10ClientParticulars', 'sec11Financials'],
+      // If all SAMD prerequisites were cached (or excluded), launch SAMD immediately alongside remaining groups
+      maybeStartSamdEarly();
+
+      // Step 2: Partition uncached sections into 6 smaller balanced streaming groups split across both models
+      // (eliminates slow 5-section tail & halves per-model RPM/TPM contention for maximum streaming throughput)
+      const GROUP_SPECS: Array<{
+        sections: ScrutinySectionKey[];
+        preferredModel: SupportedScrutinyModel;
+      }> = [
+        {
+          sections: ['justification', 'sec8SourceOfRepayment'],
+          preferredModel: 'gemini-4-hydrogen',
+        },
+        {
+          sections: ['sec4CibStatus', 'sec7Security'],
+          preferredModel: 'gemini-4-hydrogen',
+        },
+        {
+          sections: ['branchVisit', 'sec13BranchRecommendation'],
+          preferredModel: 'gemini-4-hydrogen',
+        },
+        {
+          sections: ['sec1NatureOfBusiness', 'sec2LiabilityOurBank', 'sec3LiabilityOtherUnits'],
+          preferredModel: 'gemini-3.1-flash-lite',
+        },
+        {
+          sections: ['sec5LegalAction', 'sec6AuditCompliance', 'sec9HoSanctions'],
+          preferredModel: 'gemini-3.1-flash-lite',
+        },
+        {
+          sections: ['sec10ClientParticulars', 'sec11Financials', 'sec14IccdRecommendation'],
+          preferredModel: 'gemini-3.1-flash-lite',
+        },
       ];
 
-      const assigned = new Set<ScrutinySectionKey>(PARALLEL_GROUPS.flat());
-      const activeGroups = PARALLEL_GROUPS.map((g) =>
-        g.filter((sec) => uncachedQueue.includes(sec))
-      ).filter((g) => g.length > 0);
+      const assigned = new Set<ScrutinySectionKey>(GROUP_SPECS.flatMap((g) => g.sections));
+      const activeGroups = GROUP_SPECS.map((g) => ({
+        sections: g.sections.filter((sec) => uncachedQueue.includes(sec)),
+        preferredModel: g.preferredModel,
+      })).filter((g) => g.sections.length > 0);
       const extraSections = uncachedQueue.filter((sec) => !assigned.has(sec));
       if (extraSections.length > 0) {
-        activeGroups.push(extraSections);
+        activeGroups.push({ sections: extraSections, preferredModel: 'gemini-4-hydrogen' });
       }
 
       const batchContext = JSON.stringify({
-        placeholders: context?.placeholders ?? {},
-        extractedSummaries: context?.extractedSummaries ?? {},
+        placeholders: compactPlainRecord(context?.placeholders),
+        extractedSummaries: compactPlainRecord(context?.extractedSummaries),
       });
 
-      const runStreamingGroup = async (groupSections: ScrutinySectionKey[]): Promise<void> => {
+      const runStreamingGroup = async (
+        groupSections: ScrutinySectionKey[],
+        preferredModel: SupportedScrutinyModel
+      ): Promise<void> => {
         if (groupSections.length === 0 || clientClosed) return;
 
         if (groupSections.length === 1) {
@@ -1538,6 +1647,7 @@ async function startServer() {
                 error: formatGeminiError(err, 'Failed to scrutinize section.'),
               });
             }
+            markSamdPrereqDone(sec);
           }
           return;
         }
@@ -1567,40 +1677,44 @@ ${resolved.source.rawText}${contextSuffix}`,
             },
           ];
 
-          const fullBuffer = await executeWithModelFallback(async (model) => {
-            const stream = await ai.models.generateContentStream({
-              model,
-              contents: { parts },
-              config: buildModelConfig(model, {
-                systemInstruction: SCRUTINY_SYSTEM_INSTRUCTION,
-                responseMimeType: 'application/json',
-                responseSchema: schema,
-              }),
-            });
+          const fullBuffer = await executeWithModelFallback(
+            async (model) => {
+              const stream = await ai.models.generateContentStream({
+                model,
+                contents: { parts },
+                config: buildModelConfig(model, {
+                  systemInstruction: SCRUTINY_SYSTEM_INSTRUCTION,
+                  responseMimeType: 'application/json',
+                  responseSchema: schema,
+                }),
+              });
 
-            let acc = '';
-            for await (const chunk of stream) {
-              if (clientClosed) break;
-              const delta = chunk.text ?? '';
-              if (!delta) continue;
-              acc += delta;
+              let acc = '';
+              for await (const chunk of stream) {
+                if (clientClosed) break;
+                const delta = chunk.text ?? '';
+                if (!delta) continue;
+                acc += delta;
 
-              const completed = extractCompletedTopLevelObjects(acc, emittedKeys);
-              for (const item of completed) {
-                const sec = item.key as ScrutinySectionKey;
-                if (!groupSections.includes(sec)) continue;
-                const evaluated = evaluateSectionResult(sec, item.value);
-                const cacheKey = getSectionCacheKey(
-                  resolved.source.sourceId,
-                  sec,
-                  buildCompactSectionContext(sec, context)
-                );
-                storeSectionCache(cacheKey, evaluated);
-                emitEvaluatedSection(sec, evaluated);
+                const completed = extractCompletedTopLevelObjects(acc, emittedKeys);
+                for (const item of completed) {
+                  const sec = item.key as ScrutinySectionKey;
+                  if (!groupSections.includes(sec)) continue;
+                  const evaluated = evaluateSectionResult(sec, item.value);
+                  const cacheKey = getSectionCacheKey(
+                    resolved.source.sourceId,
+                    sec,
+                    buildCompactSectionContext(sec, context)
+                  );
+                  storeSectionCache(cacheKey, evaluated);
+                  emitEvaluatedSection(sec, evaluated);
+                }
               }
-            }
-            return acc;
-          }, () => clientClosed);
+              return acc;
+            },
+            () => clientClosed,
+            preferredModel
+          );
 
           if (!clientClosed && fullBuffer.trim()) {
             const cleanedBuffer = stripJsonFences(fullBuffer);
@@ -1656,6 +1770,7 @@ ${resolved.source.rawText}${contextSuffix}`,
                 section: sec,
                 error: batchErrorMessage,
               });
+              markSamdPrereqDone(sec);
             }
           } else {
             await runWithConcurrency(remaining, 2, async (sec) => {
@@ -1680,6 +1795,7 @@ ${resolved.source.rawText}${contextSuffix}`,
                     ),
                   });
                 }
+                markSamdPrereqDone(sec);
               }
             });
           }
@@ -1719,9 +1835,11 @@ ${resolved.source.rawText}${contextSuffix}`,
         }
       };
 
-      await Promise.all(activeGroups.map((group) => runStreamingGroup(group)));
+      await Promise.all(
+        activeGroups.map((group) => runStreamingGroup(group.sections, group.preferredModel))
+      );
       if (includesSamd && !clientClosed) {
-        await runSamdObservation();
+        await (samdPromise ?? runSamdObservation());
       }
 
       if (!clientClosed) {
@@ -2704,6 +2822,9 @@ ${JSON.stringify(context, null, 2)}`;
     }
   });
 
+  const MAX_CACHED_SYNC_RESULTS = 60;
+  const syncPreviewCache = new Map<string, Record<string, unknown>>();
+
   app.post('/api/gemini/synchronize-preview', async (req, res) => {
     try {
       const auth = resolveAiClient();
@@ -2733,8 +2854,17 @@ ${JSON.stringify(context, null, 2)}`;
         return;
       }
 
-      const templateSlots = Array.isArray(body.templateSlots) ? body.templateSlots.slice(0, 220) : [];
+      const templateSlots = Array.isArray(body.templateSlots) ? body.templateSlots.slice(0, 420) : [];
       const hasCustomTemplate = Boolean(body.hasCustomTemplate && templateSlots.length > 0);
+      const compactMemoStr = JSON.stringify(body.currentMemo ?? {});
+      const compactSlotsStr = hasCustomTemplate ? JSON.stringify(templateSlots) : '[]';
+      const syncCacheKey = hashString(`${previewText}::${compactMemoStr}::${compactSlotsStr}`);
+
+      const cachedSync = syncPreviewCache.get(syncCacheKey);
+      if (cachedSync) {
+        res.json(cachedSync);
+        return;
+      }
 
       const syncSchema: Schema = {
         type: Type.OBJECT,
@@ -2760,7 +2890,7 @@ ${JSON.stringify(context, null, 2)}`;
               sec14IccdRecommendation: strField('Recommendation of ICCD text shown in preview, or "" if absent.'),
               samdObservation: strField('Section 14 Observation and Recommendation of SAMD text shown in preview, or "" if absent.'),
               sec2NonFundedNote: strField('Section 2 Non-Funded remarks text shown in preview, or "" if absent.'),
-              sec7OthersNote: strField('Section 7(c) Others note text shown in preview, or "" if absent.'),
+              sec7OthersNote: strField('Section 7(c)/(iii) Others extra note text shown in preview, or "" if absent.'),
               previousBoardDecisions: strField('Previous Board Decision(s) text shown in preview, or "" if absent.'),
             },
             required: [
@@ -2773,6 +2903,71 @@ ${JSON.stringify(context, null, 2)}`;
               'sec2NonFundedNote',
               'sec7OthersNote',
               'previousBoardDecisions',
+            ],
+          },
+          sec7Updates: {
+            type: Type.OBJECT,
+            properties: {
+              primaryNote: strField('Note next to 7(i) Primary:, or "".'),
+              primaryRows: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    particulars: strField('Primary security particulars row text'),
+                    value: strField('Primary security value column text'),
+                  },
+                  required: ['particulars', 'value'],
+                },
+              },
+              primaryTotal: strField('Total value of primary security shown in preview, or "".'),
+              collateralNote: strField('Inline note next to 7(ii) Collateral: (e.g. "Nil" if none, or "" when collateral schedules/valuation exist).'),
+              collateralSchedules: {
+                type: Type.ARRAY,
+                items: strField('Exact Schedule-01, Schedule-02, ... description line displayed under 7(ii) Collateral.'),
+              },
+              valuationRows: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    schedule: strField('Schedule / Grand Total label'),
+                    origBranchMv: strField('At time of allowing -> By Branch -> MV'),
+                    origBranchFsv: strField('At time of allowing -> By Branch -> FSV'),
+                    origSurvMv: strField('At time of allowing -> Surveyor -> MV'),
+                    origSurvFsv: strField('At time of allowing -> Surveyor -> FSV'),
+                    presBranchMv: strField('At present -> By Branch -> MV'),
+                    presBranchFsv: strField('At present -> By Branch -> FSV'),
+                    presSurvMv: strField('At present -> Surveyor -> MV'),
+                    presSurvFsv: strField('At present -> Surveyor -> FSV'),
+                    presAvMv: strField('At present -> By AV Cell -> MV'),
+                    presAvFsv: strField('At present -> By AV Cell -> FSV'),
+                  },
+                  required: [
+                    'schedule',
+                    'origBranchMv',
+                    'origBranchFsv',
+                    'origSurvMv',
+                    'origSurvFsv',
+                    'presBranchMv',
+                    'presBranchFsv',
+                    'presSurvMv',
+                    'presSurvFsv',
+                    'presAvMv',
+                    'presAvFsv',
+                  ],
+                },
+              },
+              coveragePct: strField('Percentage value shown in "Outstanding to Lowest Security value Coverage (%): ...", or "".'),
+            },
+            required: [
+              'primaryNote',
+              'primaryRows',
+              'primaryTotal',
+              'collateralNote',
+              'collateralSchedules',
+              'valuationRows',
+              'coveragePct',
             ],
           },
           templateBindings: {
@@ -2803,6 +2998,7 @@ ${JSON.stringify(context, null, 2)}`;
         required: [
           'placeholderUpdates',
           'narrativeUpdates',
+          'sec7Updates',
           'templateBindings',
           'extraPreviewSections',
           'syncSummary',
@@ -2810,12 +3006,12 @@ ${JSON.stringify(context, null, 2)}`;
       };
 
       const systemInstruction =
-        'You are a precision banking document synchronization engine. Map every value displayed in the IC Memo Preview accurately onto canonical memo fields and Word template slots without omitting figures, changing meaning, or fabricating unstated data. Never create or populate "Contents of the Client\'s Prayer".';
+        'You are a precision banking document synchronization engine. Map every value displayed in the IC Memo Preview accurately onto canonical memo fields (including Section 7 Primary & Collateral schedules, valuation rows, and coverage %) and Word template slots without omitting figures, changing meaning, or fabricating unstated data. Never create or populate "Contents of the Client\'s Prayer".';
 
       const syncPrompt = `Reconcile and synchronize 100% of what is displayed in the IC Memo Preview screen into the structured export payload.
 
 CURRENT RESOLVED MEMO STATE:
-${JSON.stringify(body.currentMemo ?? {}, null, 2)}
+${compactMemoStr}
 
 LIVE IC MEMO PREVIEW DISPLAY TEXT:
 ${previewText.slice(0, 60000)}
@@ -2823,40 +3019,48 @@ ${previewText.slice(0, 60000)}
 ${
   hasCustomTemplate
     ? `UPLOADED CUSTOM .DOCX TEMPLATE SLOTS (populate all matching blank/unpopulated/out-of-sync slots while keeping existing template labels intact):
-${JSON.stringify(templateSlots, null, 2)}`
+${compactSlotsStr}`
     : 'NO CUSTOM TEMPLATE ACTIVE (built-in official IC Memo layout will be exported).'
 }
 
 INSTRUCTIONS:
-1. placeholderUpdates: Check every displayed value in the IC Memo Preview against CURRENT RESOLVED MEMO STATE placeholders (#1#, #2#, #3#, #4#, #5#, #6#, #7#, #8#, #10#, #11#, #12#, #25#, #27#, #28#, #31#, #32#, #33#, #34#, #35#, #36#, #42#, #44#, #45#, #47#, #51#, #54#, #55#, #56#, #58#, #59#, #60#, #62#, #64#, #65#, #68#, #69#). Return entries ONLY for fields whose visible value in the Preview differs from currentMemo.placeholders OR is missing in currentMemo.placeholders (never emit unresolved token strings like "#4#").
-2. narrativeUpdates: Return the exact visible text from the IC Memo Preview for each narrative field that has non-empty content in the preview (especially when edited in preview or differing from currentMemo).
-3. templateBindings: ${
+1. placeholderUpdates: Check every displayed value in the IC Memo Preview against CURRENT RESOLVED MEMO STATE placeholders (#1#..#69#). Return entries ONLY for fields whose visible value differs or is missing (never emit unresolved token strings like "#4#").
+2. narrativeUpdates: Return exact visible text from the IC Memo Preview for each narrative field that has non-empty content in the preview.
+3. sec7Updates: Mirror 100% of Section "7. Security" displayed in the IC Memo Preview — especially "(i) Primary" rows/total and "(ii) Collateral" (collateralNote, ALL Schedule-01/Schedule-02/... lines in collateralSchedules, ALL rows including Grand Total of the 11-column valuation table in valuationRows, and coveragePct). Never invent or drop any Collateral schedule or valuation figure.
+4. templateBindings: ${
         hasCustomTemplate
-          ? 'Map every value from LIVE IC MEMO PREVIEW onto its corresponding slotId in templateSlots using replace_cell for table_cell slots, append_after_colon for headings with ":", or replace_paragraph for blank target paragraphs below a heading. Never modify Key Points left/middle label columns or Table of Contents lines.'
+          ? 'Map every value from LIVE IC MEMO PREVIEW (including Section 7 Collateral schedules, valuation cells, and coverage %) onto its corresponding slotId in templateSlots using replace_cell for table_cell slots, append_after_colon for headings with ":", or replace_paragraph for blank target paragraphs below a heading. Never modify Key Points left/middle label columns or Table of Contents lines.'
           : 'Return [].'
       }
-4. extraPreviewSections: List any custom/extra sections added in the IC Memo Preview beyond the standard IC Memo sections (Sections 1-16, Key Points, Closing, Signatories) so nothing displayed in preview is omitted; otherwise return [].`;
+5. extraPreviewSections: List any custom/extra sections added beyond standard IC Memo sections (Sections 1-16, Key Points, Closing, Signatories); otherwise [].`;
 
-      const response = await executeWithModelFallback((model) =>
-        ai.models.generateContent({
-          model,
-          contents: syncPrompt,
-          config: {
-            ...buildModelConfig(model, { systemInstruction }),
-            responseMimeType: 'application/json',
-            responseSchema: syncSchema,
-          },
-        })
+      const response = await executeWithModelFallback(
+        (model) =>
+          ai.models.generateContent({
+            model,
+            contents: syncPrompt,
+            config: {
+              ...buildModelConfig(model, { systemInstruction }),
+              responseMimeType: 'application/json',
+              responseSchema: syncSchema,
+            },
+          }),
+        undefined,
+        'gemini-3.1-flash-lite'
       );
 
       const rawText = (response.text ?? '{}').trim();
       const parsed = JSON.parse(rawText) as Record<string, unknown>;
-      res.json({
+      const payload = {
         placeholderUpdates: Array.isArray(parsed.placeholderUpdates) ? parsed.placeholderUpdates : [],
         narrativeUpdates:
           parsed.narrativeUpdates && typeof parsed.narrativeUpdates === 'object'
             ? parsed.narrativeUpdates
             : {},
+        sec7Updates:
+          parsed.sec7Updates && typeof parsed.sec7Updates === 'object'
+            ? parsed.sec7Updates
+            : undefined,
         templateBindings: Array.isArray(parsed.templateBindings) ? parsed.templateBindings : [],
         extraPreviewSections: Array.isArray(parsed.extraPreviewSections)
           ? parsed.extraPreviewSections
@@ -2865,7 +3069,16 @@ INSTRUCTIONS:
           typeof parsed.syncSummary === 'string'
             ? parsed.syncSummary
             : 'Preview contents synchronized with output fields.',
-      });
+      };
+
+      syncPreviewCache.set(syncCacheKey, payload);
+      while (syncPreviewCache.size > MAX_CACHED_SYNC_RESULTS) {
+        const oldest = syncPreviewCache.keys().next().value;
+        if (oldest === undefined) break;
+        syncPreviewCache.delete(oldest);
+      }
+
+      res.json(payload);
     } catch (error) {
       if (!(error instanceof MissingApiKeyError)) {
         console.error('Error synchronizing IC Memo preview:', error);

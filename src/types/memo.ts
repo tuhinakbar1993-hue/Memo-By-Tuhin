@@ -519,8 +519,30 @@ export interface AiPreviewSyncResult {
     sec7OthersNote?: string;
     previousBoardDecisions?: string;
   };
+  sec7Updates?: {
+    primaryNote?: string;
+    primaryRows?: Array<{ particulars: string; value: string }>;
+    primaryTotal?: string;
+    collateralNote?: string;
+    collateralSchedules?: string[];
+    valuationRows?: Array<{
+      schedule: string;
+      origBranchMv: string;
+      origBranchFsv: string;
+      origSurvMv: string;
+      origSurvFsv: string;
+      presBranchMv: string;
+      presBranchFsv: string;
+      presSurvMv: string;
+      presSurvFsv: string;
+      presAvMv: string;
+      presAvFsv: string;
+    }>;
+    coveragePct?: string;
+  };
   templateBindings: AiTemplateBinding[];
   extraPreviewSections: Array<{ heading: string; content: string }>;
   syncSummary: string;
 }
+
 

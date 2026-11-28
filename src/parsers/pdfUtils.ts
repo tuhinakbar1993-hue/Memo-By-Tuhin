@@ -153,11 +153,12 @@ const pdfImagesCache = new Map<
  */
 export async function renderPdfPagesToImages(
   file: File,
-  maxWidth = 1400,
-  maxPages = 10
+  maxWidth = 1100,
+  maxPages = 10,
+  quality = 0.56
 ): Promise<Array<{ mimeType: string; data: string; width: number; height: number }>> {
   const fileKey = getFileCacheKey(file);
-  const imgCacheKey = fileKey ? `${fileKey}:${maxWidth}:${maxPages}` : null;
+  const imgCacheKey = fileKey ? `${fileKey}:${maxWidth}:${maxPages}:${quality}` : null;
   if (imgCacheKey) {
     const cached = pdfImagesCache.get(imgCacheKey);
     if (cached) return cached;
@@ -176,7 +177,7 @@ export async function renderPdfPagesToImages(
     const p = idx + 1;
     const page = await pdf.getPage(p);
     const baseViewport = page.getViewport({ scale: 1 });
-    const targetScale = Math.min(1.65, Math.max(1.1, maxWidth / baseViewport.width));
+    const targetScale = Math.min(1.45, Math.max(0.95, maxWidth / baseViewport.width));
     const viewport = page.getViewport({ scale: targetScale });
 
     const canvas = document.createElement('canvas');
@@ -192,7 +193,7 @@ export async function renderPdfPagesToImages(
       canvas,
     }).promise;
 
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.62);
+    const dataUrl = canvas.toDataURL('image/jpeg', quality);
     const base64 = dataUrl.split(',')[1] ?? '';
     return {
       mimeType: 'image/jpeg',

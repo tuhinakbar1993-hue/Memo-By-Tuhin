@@ -1,6 +1,8 @@
 import JSZip from 'jszip';
+import { hasCollateralSectionData } from '../engines/icMemoEngine';
 import type {
   AiTemplateBinding,
+  BranchProposalData,
   MemoDocType,
   MemoTemplateRecord,
   ResolvedICMemo,
@@ -10,6 +12,11 @@ import type {
 } from '../types/memo';
 
 const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const slotCatalogCache = new WeakMap<Uint8Array, Promise<TemplateSlotDescriptor[]>>();
+const templateVerifyMetaCache = new WeakMap<
+  Uint8Array,
+  Promise<{ tplParagraphs: string[]; templateText: string }>
+>();
 
 function directChildren(parent: Element, localName: string): Element[] {
   const out: Element[] = [];
@@ -381,6 +388,12 @@ export function buildTemplateTokenMap(
     overdue: ph['#59#'] || '',
     recovery: ph['#60#'] || '',
     cibDate: ph['#62#'] || '',
+    primarySecurityNote: bp?.section7PrimaryNote || '',
+    primarySecurityTotal: bp?.section7PrimaryTotal || '',
+    collateralNote: bp?.section7CollateralNote || '',
+    collateralSchedules: (bp?.section7CollateralSchedules || []).filter((s) => s.trim() !== '').join('\n'),
+    coveragePct: bp?.section7CoveragePct || '',
+    securityCoverage: bp?.section7CoveragePct || '',
     refNo: ph['#64#'] || '',
     referenceNo: ph['#64#'] || '',
     branchProposalDate: ph['#65#'] || '',
@@ -578,8 +591,8 @@ function populateSubParagraphLines(
   existingSub: Element[],
   lines: string[],
   defaultIndent = '180'
-) {
-  if (lines.length === 0) return;
+): Element | null {
+  if (lines.length === 0) return null;
 
   const styledSub =
     existingSub.find((p) => getParagraphPlainText(p).trim() !== '') ?? existingSub[0] ?? null;
@@ -631,6 +644,7 @@ function populateSubParagraphLines(
     for (let k = lines.length; k < existingSub.length; k++) {
       existingSub[k].parentNode?.removeChild(existingSub[k]);
     }
+    return insertAfter;
   } else {
     let insertAfter: Element = headingP;
     for (const line of lines) {
@@ -638,6 +652,7 @@ function populateSubParagraphLines(
       insertAfter.parentNode?.insertBefore(pNew, insertAfter.nextSibling);
       insertAfter = pNew;
     }
+    return insertAfter;
   }
 }
 
@@ -1125,6 +1140,279 @@ function ensureFirstPageTableAutoFit(tbl: Element, xmlDoc: Document, printableWi
   }
 }
 
+function buildNativeCollateralValuationTableXml(
+  xmlDoc: Document,
+  bp: BranchProposalData,
+  bodyWidthTwips: number
+): Element {
+  const pcts = [13, 8.7, 8.7, 8.7, 8.7, 8.7, 8.7, 8.7, 8.7, 8.7, 8.7];
+  const colWidths = pcts.map((pct) => Math.floor((pct / 100) * bodyWidthTwips));
+  const diff = bodyWidthTwips - colWidths.reduce((a, b) => a + b, 0);
+  if (colWidths.length > 0) colWidths[colWidths.length - 1] += diff;
+
+  const tbl = xmlDoc.createElementNS(W_NS, 'w:tbl');
+  const tblPr = xmlDoc.createElementNS(W_NS, 'w:tblPr');
+  const tblW = xmlDoc.createElementNS(W_NS, 'w:tblW');
+  tblW.setAttribute('w:w', String(bodyWidthTwips));
+  tblW.setAttribute('w:type', 'dxa');
+  tblPr.appendChild(tblW);
+
+  const borders = xmlDoc.createElementNS(W_NS, 'w:tblBorders');
+  for (const side of ['top', 'left', 'bottom', 'right', 'insideH', 'insideV']) {
+    const b = xmlDoc.createElementNS(W_NS, `w:${side}`);
+    b.setAttribute('w:val', 'dotted');
+    b.setAttribute('w:sz', '4');
+    b.setAttribute('w:space', '0');
+    b.setAttribute('w:color', '000000');
+    borders.appendChild(b);
+  }
+  tblPr.appendChild(borders);
+
+  const tblLayout = xmlDoc.createElementNS(W_NS, 'w:tblLayout');
+  tblLayout.setAttribute('w:type', 'fixed');
+  tblPr.appendChild(tblLayout);
+  tbl.appendChild(tblPr);
+
+  const tblGrid = xmlDoc.createElementNS(W_NS, 'w:tblGrid');
+  for (const w of colWidths) {
+    const gc = xmlDoc.createElementNS(W_NS, 'w:gridCol');
+    gc.setAttribute('w:w', String(w));
+    tblGrid.appendChild(gc);
+  }
+  tbl.appendChild(tblGrid);
+
+  const makeCell = (
+    text: string,
+    opts: {
+      widthTwips: number;
+      bold?: boolean;
+      center?: boolean;
+      gridSpan?: number;
+      vMerge?: 'restart' | 'continue';
+    }
+  ): Element => {
+    const tc = xmlDoc.createElementNS(W_NS, 'w:tc');
+    const tcPr = xmlDoc.createElementNS(W_NS, 'w:tcPr');
+    const tcW = xmlDoc.createElementNS(W_NS, 'w:tcW');
+    tcW.setAttribute('w:w', String(opts.widthTwips));
+    tcW.setAttribute('w:type', 'dxa');
+    tcPr.appendChild(tcW);
+
+    if (opts.gridSpan && opts.gridSpan > 1) {
+      const gs = xmlDoc.createElementNS(W_NS, 'w:gridSpan');
+      gs.setAttribute('w:val', String(opts.gridSpan));
+      tcPr.appendChild(gs);
+    }
+    if (opts.vMerge) {
+      const vm = xmlDoc.createElementNS(W_NS, 'w:vMerge');
+      if (opts.vMerge === 'restart') {
+        vm.setAttribute('w:val', 'restart');
+      }
+      tcPr.appendChild(vm);
+    }
+
+    const tcMar = xmlDoc.createElementNS(W_NS, 'w:tcMar');
+    for (const [mSide, mVal] of [
+      ['top', '16'],
+      ['bottom', '16'],
+      ['left', '55'],
+      ['right', '55'],
+    ]) {
+      const mEl = xmlDoc.createElementNS(W_NS, `w:${mSide}`);
+      mEl.setAttribute('w:w', mVal);
+      mEl.setAttribute('w:type', 'dxa');
+      tcMar.appendChild(mEl);
+    }
+    tcPr.appendChild(tcMar);
+
+    const vAlign = xmlDoc.createElementNS(W_NS, 'w:vAlign');
+    vAlign.setAttribute('w:val', 'center');
+    tcPr.appendChild(vAlign);
+    tc.appendChild(tcPr);
+
+    const pEl = xmlDoc.createElementNS(W_NS, 'w:p');
+    const pPr = xmlDoc.createElementNS(W_NS, 'w:pPr');
+    const sp = xmlDoc.createElementNS(W_NS, 'w:spacing');
+    sp.setAttribute('w:before', '0');
+    sp.setAttribute('w:after', '0');
+    sp.setAttribute('w:line', '210');
+    sp.setAttribute('w:lineRule', 'auto');
+    pPr.appendChild(sp);
+    if (opts.center) {
+      const jc = xmlDoc.createElementNS(W_NS, 'w:jc');
+      jc.setAttribute('w:val', 'center');
+      pPr.appendChild(jc);
+    }
+    pEl.appendChild(pPr);
+
+    const lines = text.split('\n');
+    if (lines.some((l) => l !== '')) {
+      const rEl = xmlDoc.createElementNS(W_NS, 'w:r');
+      const rPr = xmlDoc.createElementNS(W_NS, 'w:rPr');
+      const fonts = xmlDoc.createElementNS(W_NS, 'w:rFonts');
+      fonts.setAttribute('w:ascii', 'Times New Roman');
+      fonts.setAttribute('w:hAnsi', 'Times New Roman');
+      fonts.setAttribute('w:cs', 'Times New Roman');
+      rPr.appendChild(fonts);
+      if (opts.bold) {
+        rPr.appendChild(xmlDoc.createElementNS(W_NS, 'w:b'));
+      }
+      const sz = xmlDoc.createElementNS(W_NS, 'w:sz');
+      sz.setAttribute('w:val', '18');
+      rPr.appendChild(sz);
+      const szCs = xmlDoc.createElementNS(W_NS, 'w:szCs');
+      szCs.setAttribute('w:val', '18');
+      rPr.appendChild(szCs);
+      rEl.appendChild(rPr);
+
+      for (let i = 0; i < lines.length; i++) {
+        if (i > 0) rEl.appendChild(xmlDoc.createElementNS(W_NS, 'w:br'));
+        const tEl = xmlDoc.createElementNS(W_NS, 'w:t');
+        setTextNodeValue(tEl, lines[i]);
+        rEl.appendChild(tEl);
+      }
+      pEl.appendChild(rEl);
+    }
+
+    tc.appendChild(pEl);
+    return tc;
+  };
+
+  const makeRow = (cells: Element[], isHeader = false): Element => {
+    const tr = xmlDoc.createElementNS(W_NS, 'w:tr');
+    const trPr = xmlDoc.createElementNS(W_NS, 'w:trPr');
+    trPr.appendChild(xmlDoc.createElementNS(W_NS, 'w:cantSplit'));
+    if (isHeader) {
+      trPr.appendChild(xmlDoc.createElementNS(W_NS, 'w:tblHeader'));
+    }
+    tr.appendChild(trPr);
+    for (const c of cells) tr.appendChild(c);
+    return tr;
+  };
+
+  const sumCols = (from: number, to: number) =>
+    colWidths.slice(from, to).reduce((acc, w) => acc + w, 0);
+
+  tbl.appendChild(
+    makeRow(
+      [
+        makeCell('Schedule', { widthTwips: colWidths[0], bold: true, center: true, vMerge: 'restart' }),
+        makeCell('Value of the mortgaged properties as assessed', {
+          widthTwips: sumCols(1, 11),
+          bold: true,
+          center: true,
+          gridSpan: 10,
+        }),
+      ],
+      true
+    )
+  );
+  tbl.appendChild(
+    makeRow(
+      [
+        makeCell('', { widthTwips: colWidths[0], vMerge: 'continue' }),
+        makeCell('At the time of allowing investment', {
+          widthTwips: sumCols(1, 5),
+          bold: true,
+          center: true,
+          gridSpan: 4,
+        }),
+        makeCell('At present', {
+          widthTwips: sumCols(5, 11),
+          bold: true,
+          center: true,
+          gridSpan: 6,
+        }),
+      ],
+      true
+    )
+  );
+  tbl.appendChild(
+    makeRow(
+      [
+        makeCell('', { widthTwips: colWidths[0], vMerge: 'continue' }),
+        makeCell('By Branch\non………..', { widthTwips: sumCols(1, 3), bold: true, center: true, gridSpan: 2 }),
+        makeCell('Surveyor\non……………..', { widthTwips: sumCols(3, 5), bold: true, center: true, gridSpan: 2 }),
+        makeCell('By Branch\non……………. ', { widthTwips: sumCols(5, 7), bold: true, center: true, gridSpan: 2 }),
+        makeCell('Surveyor\non………….', { widthTwips: sumCols(7, 9), bold: true, center: true, gridSpan: 2 }),
+        makeCell('By AV Cell\non……………', { widthTwips: sumCols(9, 11), bold: true, center: true, gridSpan: 2 }),
+      ],
+      true
+    )
+  );
+  tbl.appendChild(
+    makeRow(
+      [
+        makeCell('', { widthTwips: colWidths[0], vMerge: 'continue' }),
+        ...Array.from({ length: 10 }, (_, idx) =>
+          makeCell(idx % 2 === 0 ? 'MV' : 'FSV', {
+            widthTwips: colWidths[idx + 1],
+            bold: true,
+            center: true,
+          })
+        ),
+      ],
+      true
+    )
+  );
+
+  for (const r of bp.section7ValuationRows ?? []) {
+    const isTotal = /Grand/i.test(r.schedule);
+    const vals = [
+      r.origBranchMv,
+      r.origBranchFsv,
+      r.origSurvMv,
+      r.origSurvFsv,
+      r.presBranchMv,
+      r.presBranchFsv,
+      r.presSurvMv,
+      r.presSurvFsv,
+      r.presAvMv,
+      r.presAvFsv,
+    ];
+    tbl.appendChild(
+      makeRow([
+        makeCell(r.schedule || '', { widthTwips: colWidths[0], bold: isTotal }),
+        ...vals.map((v, idx) =>
+          makeCell(v || '', { widthTwips: colWidths[idx + 1], center: true, bold: isTotal })
+        ),
+      ])
+    );
+  }
+
+  tbl.appendChild(
+    makeRow([
+      makeCell(
+        `Outstanding to Lowest Security value Coverage (%): ${bp.section7CoveragePct?.trim() || '……………..%'}`,
+        {
+          widthTwips: bodyWidthTwips,
+          bold: true,
+          center: true,
+          gridSpan: 11,
+        }
+      ),
+    ])
+  );
+
+  return tbl;
+}
+
+function setRowCellsBold(xmlDoc: Document, tr: Element) {
+  const tcs = directChildren(tr, 'tc');
+  for (const tc of tcs) {
+    for (const rEl of Array.from(tc.getElementsByTagNameNS(W_NS, 'r'))) {
+      let rPr = directChildren(rEl, 'rPr')[0] ?? null;
+      if (!rPr) {
+        rPr = xmlDoc.createElementNS(W_NS, 'w:rPr');
+        rEl.insertBefore(rPr, rEl.firstChild);
+      }
+      if (!directChildren(rPr, 'b')[0]) {
+        rPr.insertBefore(xmlDoc.createElementNS(W_NS, 'w:b'), rPr.firstChild);
+      }
+    }
+  }
+}
+
 /**
  * Structural & label-based population for uploaded .docx templates that do not use explicit #code# tokens
  * (or for mixed/untokenized sections and tables in a Bank Memo template).
@@ -1142,6 +1430,12 @@ function applyStructuralPopulations(
 
   const bodyEl = firstDescendant(xmlDoc.documentElement, 'body');
   if (!bodyEl) return;
+
+  let collateralHeadingPara: Element | null = null;
+  let collateralInsertAfterAnchor: Element | null = null;
+  let collateralOthersHeadingPara: Element | null = null;
+  let sec7HeadingPara: Element | null = null;
+  let populatedCollateralValuationTable = false;
 
   // 1. Process all paragraphs in document order (supporting headings in body, SDTs, and 1-cell layout boxes;
   // multi-column key-value tables are handled below unless explicitly detected as a [Heading | Value] row)
@@ -1218,51 +1512,114 @@ function applyStructuralPopulations(
       continue;
     }
 
-    // 7a / 7b / 7c Notes & Collateral Schedules (supporting both a./b./c. and (i)/(ii)/(iii))
+    // 7. Security heading & 7a / 7b / 7c Notes & Collateral Schedules (supporting both a./b./c. and (i)/(ii)/(iii))
+    if (/^7\s*[.)]\s*Securit/i.test(normText) && !/\.{3,}\s*\d+$/.test(normText)) {
+      sec7HeadingPara = pEl;
+      continue;
+    }
     if (/^(?:\(\s*(?:a|i)\s*\)|(?:a|i)[.)])\s*Primary\s*:?/i.test(normText) && nonEmpty(bp?.section7PrimaryNote)) {
       setParagraphValueAfterColon(xmlDoc, pEl, bp!.section7PrimaryNote);
       continue;
     }
-    if (/^(?:\(\s*(?:b|ii)\s*\)|(?:b|ii)[.)])\s*Collateral\s*:?/i.test(normText)) {
-      if (nonEmpty(bp?.section7CollateralNote)) {
-        setParagraphValueAfterColon(xmlDoc, pEl, bp!.section7CollateralNote);
+    if (
+      /^(?:(?:\(\s*(?:b|ii)\s*\)|(?:b|ii)[.)])\s*)?Collateral(?:\s+Security)?\s*:?/i.test(normText) &&
+      !/\.{3,}\s*\d+$/.test(normText)
+    ) {
+      collateralHeadingPara = pEl;
+      collateralInsertAfterAnchor = pEl;
+      const cleanSchedules = (bp?.section7CollateralSchedules ?? [])
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const hasCollateralDetails =
+        cleanSchedules.length > 0 ||
+        (bp?.section7ValuationRows?.length ?? 0) > 0 ||
+        Boolean(bp?.section7CoveragePct?.trim());
+
+      const parentTc = pEl.parentElement?.localName === 'tc' ? pEl.parentElement : null;
+      const parentTr = parentTc?.parentElement?.localName === 'tr' ? parentTc.parentElement : null;
+      const rowCells = parentTr ? directChildren(parentTr, 'tc') : [];
+
+      if (parentTc && parentTr && rowCells.length >= 2) {
+        const tcIdx = rowCells.indexOf(parentTc);
+        let valIdx = tcIdx + 1;
+        if (valIdx < rowCells.length && getCellPlainText(rowCells[valIdx]).trim() === ':') {
+          valIdx += 1;
+        }
+        if (valIdx < rowCells.length) {
+          if (nonEmpty(bp?.section7CollateralNote)) {
+            setCellTextPreservingFormat(xmlDoc, rowCells[valIdx], bp!.section7CollateralNote);
+          } else if (hasCollateralDetails) {
+            const cellTxt = getCellPlainText(rowCells[valIdx]).trim();
+            if (/^(?:N\/A|Nil|Not\s+Applicable|None|\[.*\]|\.+)$/i.test(cellTxt)) {
+              setCellTextPreservingFormat(xmlDoc, rowCells[valIdx], '');
+            }
+          }
+        }
+      } else {
+        if (nonEmpty(bp?.section7CollateralNote)) {
+          setParagraphValueAfterColon(xmlDoc, pEl, bp!.section7CollateralNote);
+        } else if (hasCollateralDetails) {
+          const colonIdx = text.indexOf(':');
+          const tail = colonIdx !== -1 ? text.slice(colonIdx + 1).trim() : '';
+          if (tail && /^(?:N\/A|Nil|Not\s+Applicable|None|\[.*\]|\.+)$/i.test(tail)) {
+            setParagraphValueAfterColon(xmlDoc, pEl, '');
+          }
+        }
       }
-      if (bp?.section7CollateralSchedules && bp.section7CollateralSchedules.length > 0) {
-        const subParas = collectContiguousSubParagraphs(pEl);
-        const schedParagraphs = subParas.filter((sp) => {
+
+      const subParas = collectContiguousSubParagraphs(pEl);
+      const nonBoundary = subParas.filter(
+        (sp) => !/^(?:\(\s*(?:c|iii)\s*\)|(?:c|iii)[.)])\s*Others/i.test(getParagraphPlainText(sp).trim())
+      );
+      if (cleanSchedules.length > 0) {
+        const schedParagraphs = nonBoundary.filter((sp) => {
           const sTxt = getParagraphPlainText(sp).trim();
           return (
             sTxt !== '' &&
-            !/^(?:\(\s*(?:c|iii)\s*\)|(?:c|iii)[.)])\s*Others/i.test(sTxt) &&
-            /^(?:Schedule[-\s]*\d+|\d+[.)]\s+)/i.test(sTxt)
+            /^(?:Schedule[-\s]*\d+|\d+[.)]\s+|\[?Full\s+Schedule\b)/i.test(sTxt)
           );
         });
-        if (schedParagraphs.length > 0) {
-          populateSubParagraphLines(xmlDoc, pEl, schedParagraphs, bp.section7CollateralSchedules, '180');
-        } else {
-          const nonBoundary = subParas.filter(
-            (sp) => !/^(?:\(\s*(?:c|iii)\s*\)|(?:c|iii)[.)])\s*Others/i.test(getParagraphPlainText(sp).trim())
-          );
-          populateSubParagraphLines(xmlDoc, pEl, nonBoundary, bp.section7CollateralSchedules, '180');
+        const targets =
+          schedParagraphs.length > 0
+            ? schedParagraphs
+            : nonBoundary.filter((sp) => getParagraphPlainText(sp).trim() !== '').length > 0
+              ? nonBoundary.filter((sp) => getParagraphPlainText(sp).trim() !== '')
+              : nonBoundary.slice(0, 1);
+        const lastSchedEl = populateSubParagraphLines(xmlDoc, pEl, targets, cleanSchedules, '180');
+        if (lastSchedEl) {
+          collateralInsertAfterAnchor = lastSchedEl;
+        }
+      } else {
+        // Remove stale template placeholder/sample schedules when no schedules exist
+        for (const sp of nonBoundary) {
+          const sTxt = getParagraphPlainText(sp).trim();
+          if (/^(?:Schedule[-\s]*\d+|\[?Full\s+Schedule\s+with\s+owner)/i.test(sTxt)) {
+            sp.parentNode?.removeChild(sp);
+          }
         }
       }
       continue;
     }
-    if (/^(?:\(\s*(?:c|iii)\s*\)|(?:c|iii)[.)])\s*Others\s*:?/i.test(normText) && nonEmpty(memo.sec7OthersNote)) {
-      const subParas = collectContiguousSubParagraphs(pEl);
-      const customLines = memo.sec7OthersNote
-        .replace(/\r\n/g, '\n')
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean);
-      if (customLines.length > 0) {
-        const lastStandardIdx = subParas.reduce((acc, p, idx) => {
-          const t = getParagraphPlainText(p).trim();
-          return /^(?:a\.\s*Usual Charge|b\.\s*Acceptance of Branch)/i.test(t) ? idx : acc;
-        }, -1);
-        const targetSub = subParas.slice(lastStandardIdx + 1);
-        const anchor = lastStandardIdx >= 0 ? subParas[lastStandardIdx] : pEl;
-        populateSubParagraphLines(xmlDoc, anchor, targetSub, customLines, '320');
+    if (/^(?:\(\s*(?:c|iii)\s*\)|(?:c|iii)[.)])\s*Others\s*:?/i.test(normText) && !/\.{3,}\s*\d+$/.test(normText)) {
+      if (!collateralOthersHeadingPara) {
+        collateralOthersHeadingPara = pEl;
+      }
+      if (nonEmpty(memo.sec7OthersNote)) {
+        const subParas = collectContiguousSubParagraphs(pEl);
+        const customLines = memo.sec7OthersNote
+          .replace(/\r\n/g, '\n')
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean);
+        if (customLines.length > 0) {
+          const lastStandardIdx = subParas.reduce((acc, p, idx) => {
+            const t = getParagraphPlainText(p).trim();
+            return /^(?:a\.\s*Usual Charge|b\.\s*Acceptance of Branch)/i.test(t) ? idx : acc;
+          }, -1);
+          const targetSub = subParas.slice(lastStandardIdx + 1);
+          const anchor = lastStandardIdx >= 0 ? subParas[lastStandardIdx] : pEl;
+          populateSubParagraphLines(xmlDoc, anchor, targetSub, customLines, '320');
+        }
       }
       continue;
     }
@@ -1876,47 +2233,76 @@ function applyStructuralPopulations(
     }
 
     // G7. Section 7 Collateral Valuation Table
-    if (/Value of the mortgaged properties/i.test(tableText) || /Lowest Security value Coverage/i.test(tableText)) {
-      const normSched = (s: string) => s.trim().toLowerCase().replace(/[-\s]+0*(\d+)/g, '-$1');
-      if (bp?.section7ValuationRows && bp.section7ValuationRows.length > 0) {
-        for (const row of matrix) {
-          if (row.length === 11) {
-            const sched = normSched(row[0].text);
-            const match = bp.section7ValuationRows.find((v) => normSched(v.schedule) === sched);
-            if (match) {
-              const vals = [
-                match.origBranchMv,
-                match.origBranchFsv,
-                match.origSurvMv,
-                match.origSurvFsv,
-                match.presBranchMv,
-                match.presBranchFsv,
-                match.presSurvMv,
-                match.presSurvFsv,
-                match.presAvMv,
-                match.presAvFsv,
-              ];
-              for (let c = 0; c < 10; c++) {
-                if (!row[c + 1].hasTokens) {
-                  setCellTextPreservingFormat(xmlDoc, row[c + 1].tc, vals[c] ?? '');
-                }
-              }
-            }
+    if (
+      /Value\s+of\s+the\s+mortgaged\s+properties/i.test(tableText) ||
+      /Lowest\s+Security\s+value\s+Coverage/i.test(tableText) ||
+      (/Schedule/i.test(tableText) && /\bMV\b/.test(tableText) && /\bFSV\b/.test(tableText))
+    ) {
+      populatedCollateralValuationTable = true;
+      const mvFsvRowIdx = matrix.findIndex(
+        (r) =>
+          r.some((c) => /^MV$/i.test(c.text.trim())) &&
+          r.some((c) => /^FSV$/i.test(c.text.trim()))
+      );
+      const hdrEndIdx = mvFsvRowIdx !== -1 ? mvFsvRowIdx + 1 : Math.min(4, matrix.length);
+      const covRowIdx = matrix.findIndex(
+        (r, idx) =>
+          idx >= hdrEndIdx &&
+          r.some((c) => /Lowest\s+Security\s+value\s+Coverage|Coverage\s*\(%\)/i.test(c.text))
+      );
+      const dataEnd = covRowIdx !== -1 ? covRowIdx : matrix.length;
+      const valRows = bp?.section7ValuationRows ?? [];
+
+      if (dataEnd > hdrEndIdx) {
+        populateTableDataRowsPreservingFormat(
+          xmlDoc,
+          tbl,
+          hdrEndIdx,
+          dataEnd,
+          valRows.map((v) => [
+            v.schedule,
+            v.origBranchMv,
+            v.origBranchFsv,
+            v.origSurvMv,
+            v.origSurvFsv,
+            v.presBranchMv,
+            v.presBranchFsv,
+            v.presSurvMv,
+            v.presSurvFsv,
+            v.presAvMv,
+            v.presAvFsv,
+          ]),
+          true,
+          true
+        );
+
+        const refreshedTrs = directChildren(tbl, 'tr');
+        for (let rIdx = hdrEndIdx; rIdx < refreshedTrs.length; rIdx++) {
+          const tcs = directChildren(refreshedTrs[rIdx], 'tc');
+          const firstCell = tcs[0] ? getCellPlainText(tcs[0]).trim() : '';
+          if (/Grand/i.test(firstCell) && !/Lowest\s+Security\s+value\s+Coverage/i.test(firstCell)) {
+            setRowCellsBold(xmlDoc, refreshedTrs[rIdx]);
           }
         }
       }
-      const covRow = matrix[matrix.length - 1];
-      if (
-        covRow?.[0] &&
-        !covRow[0].hasTokens &&
-        /Lowest Security value Coverage/i.test(covRow[0].text) &&
-        nonEmpty(bp?.section7CoveragePct)
-      ) {
-        setCellTextPreservingFormat(
-          xmlDoc,
-          covRow[0].tc,
-          `Outstanding to Lowest Security value Coverage (%): ${bp!.section7CoveragePct}`
-        );
+
+      const refreshedTrsAfter = directChildren(tbl, 'tr');
+      const covTr = refreshedTrsAfter.find((tr, idx) => {
+        if (idx < hdrEndIdx) return false;
+        const firstTc = directChildren(tr, 'tc')[0];
+        const txt = firstTc ? getCellPlainText(firstTc) : '';
+        return /Lowest\s+Security\s+value\s+Coverage|Coverage\s*\(%\)/i.test(txt);
+      });
+      if (covTr) {
+        const firstTc = directChildren(covTr, 'tc')[0];
+        if (firstTc && !cellReplacedAnyToken(replacedTokensMap, firstTc)) {
+          const covDisplay = bp?.section7CoveragePct?.trim() || '……………..%';
+          setCellTextPreservingFormat(
+            xmlDoc,
+            firstTc,
+            `Outstanding to Lowest Security value Coverage (%): ${covDisplay}`
+          );
+        }
       }
       continue;
     }
@@ -2105,6 +2491,34 @@ function applyStructuralPopulations(
         else if (/(?:Recommendation\s+of\s+(?:the\s+)?Management\s+Executive\s+Committee|Management\s+Executive\s+Committee\s*(?:\(MEC\))?\s+Recommendation)/i.test(label)) trySet(nonEmpty(ss.boardMecRecommendation));
         else if (/AI\s+Cross-Verified\s+Facility/i.test(label)) trySet(nonEmpty(ss.sanctionCrossVerifiedSummary));
       }
+    }
+  }
+
+  // 2b. If template lacked a Collateral Valuation <w:tbl> (e.g. derived from default N/A template),
+  // dynamically construct and insert the exact formatted 11-column valuation table + coverage row right after Collateral schedules!
+  if (
+    !populatedCollateralValuationTable &&
+    bp &&
+    ((bp.section7ValuationRows?.length ?? 0) > 0 || nonEmpty(bp.section7CoveragePct))
+  ) {
+    const valTbl = buildNativeCollateralValuationTableXml(xmlDoc, bp, printableWidthTwips);
+    const anchorEl = collateralInsertAfterAnchor ?? collateralHeadingPara;
+    if (anchorEl && anchorEl.parentNode) {
+      const anchorParentTc = anchorEl.parentElement?.localName === 'tc' ? anchorEl.parentElement : null;
+      const anchorParentTbl = anchorParentTc
+        ? (anchorParentTc.parentElement?.parentElement?.localName === 'tbl'
+            ? anchorParentTc.parentElement.parentElement
+            : null)
+        : null;
+      if (anchorParentTbl && anchorParentTbl.parentNode) {
+        anchorParentTbl.parentNode.insertBefore(valTbl, anchorParentTbl.nextSibling);
+      } else {
+        anchorEl.parentNode.insertBefore(valTbl, anchorEl.nextSibling);
+      }
+    } else if (collateralOthersHeadingPara && collateralOthersHeadingPara.parentNode) {
+      collateralOthersHeadingPara.parentNode.insertBefore(valTbl, collateralOthersHeadingPara);
+    } else if (sec7HeadingPara && sec7HeadingPara.parentNode) {
+      sec7HeadingPara.parentNode.insertBefore(valTbl, sec7HeadingPara.nextSibling);
     }
   }
 
@@ -2307,6 +2721,10 @@ function buildPartSlotLookup(
       for (let rIdx = 0; rIdx < trs.length; rIdx++) {
         const tcs = directChildren(trs[rIdx], 'tc');
         const rowLabel = tcs.length > 0 ? getCellPlainText(tcs[0]).trim() : '';
+        // Skip pure static column header row on multi-row tables so slot budget reaches Sections 7-16
+        if (rIdx === 0 && trs.length > 2 && !tcs.some((tc) => /#\d+#|\{\{|\[\w+\]/.test(getCellPlainText(tc)))) {
+          continue;
+        }
         for (let cIdx = 0; cIdx < tcs.length; cIdx++) {
           const tc = tcs[cIdx];
           const text = getCellPlainText(tc).trim();
@@ -2339,23 +2757,31 @@ function buildPartSlotLookup(
 export async function extractTemplateSlotCatalog(
   templateBytes: Uint8Array
 ): Promise<TemplateSlotDescriptor[]> {
-  const zip = await JSZip.loadAsync(templateBytes);
-  const parser = new DOMParser();
-  const xmlPaths = Object.keys(zip.files).filter((p) =>
-    /^word\/(document|header\d*|footer\d*)\.xml$/i.test(p)
-  );
-  const allSlots: TemplateSlotDescriptor[] = [];
+  const cached = slotCatalogCache.get(templateBytes);
+  if (cached) return cached;
 
-  for (const xp of xmlPaths) {
-    const xmlStr = await zip.files[xp].async('string');
-    const xmlDoc = parser.parseFromString(xmlStr, 'application/xml');
-    const partKey = xp.replace(/^word\//i, '').replace(/\.xml$/i, '');
-    const { slots } = buildPartSlotLookup(xmlDoc, partKey);
-    allSlots.push(...slots);
-    if (allSlots.length >= 220) break;
-  }
+  const task = (async () => {
+    const zip = await JSZip.loadAsync(templateBytes);
+    const parser = new DOMParser();
+    const xmlPaths = Object.keys(zip.files).filter((p) =>
+      /^word\/(document|header\d*|footer\d*)\.xml$/i.test(p)
+    );
+    const allSlots: TemplateSlotDescriptor[] = [];
 
-  return allSlots.slice(0, 220);
+    for (const xp of xmlPaths) {
+      const xmlStr = await zip.files[xp].async('string');
+      const xmlDoc = parser.parseFromString(xmlStr, 'application/xml');
+      const partKey = xp.replace(/^word\//i, '').replace(/\.xml$/i, '');
+      const { slots } = buildPartSlotLookup(xmlDoc, partKey);
+      allSlots.push(...slots);
+      if (allSlots.length >= 420) break;
+    }
+
+    return allSlots.slice(0, 420);
+  })();
+
+  slotCatalogCache.set(templateBytes, task);
+  return task;
 }
 
 function applyAiTemplateBindingsToDoc(
@@ -2544,24 +2970,32 @@ export async function verifyPopulatedDocxBlob(
     return exportedText.includes(probe);
   };
 
-  // For uploaded templates, inspect template paragraphs once to know which headings/tokens exist in that template
+  // For uploaded templates, inspect template paragraphs once (cached by templateBytes reference)
   let tplParagraphs: string[] = [];
   let templateText = '';
   if (activeTemplate) {
-    const tplZip = await JSZip.loadAsync(activeTemplate.bytes);
-    const tplChunks: string[] = [];
-    for (const xp of Object.keys(tplZip.files).filter((p) =>
-      /^word\/(document|header\d*|footer\d*)\.xml$/i.test(p)
-    )) {
-      const s = await tplZip.files[xp].async('string');
-      const d = parser.parseFromString(s, 'application/xml');
-      for (const pEl of Array.from(d.getElementsByTagNameNS(W_NS, 'p'))) {
-        const t = normalizeVerifyText(getParagraphPlainText(pEl));
-        if (t) tplChunks.push(t);
-      }
+    let cachedMeta = templateVerifyMetaCache.get(activeTemplate.bytes);
+    if (!cachedMeta) {
+      cachedMeta = (async () => {
+        const tplZip = await JSZip.loadAsync(activeTemplate.bytes);
+        const tplChunks: string[] = [];
+        for (const xp of Object.keys(tplZip.files).filter((p) =>
+          /^word\/(document|header\d*|footer\d*)\.xml$/i.test(p)
+        )) {
+          const s = await tplZip.files[xp].async('string');
+          const d = parser.parseFromString(s, 'application/xml');
+          for (const pEl of Array.from(d.getElementsByTagNameNS(W_NS, 'p'))) {
+            const t = normalizeVerifyText(getParagraphPlainText(pEl));
+            if (t) tplChunks.push(t);
+          }
+        }
+        return { tplParagraphs: tplChunks, templateText: tplChunks.join('\n') };
+      })();
+      templateVerifyMetaCache.set(activeTemplate.bytes, cachedMeta);
     }
-    tplParagraphs = tplChunks;
-    templateText = tplChunks.join('\n');
+    const meta = await cachedMeta;
+    tplParagraphs = meta.tplParagraphs;
+    templateText = meta.templateText;
   }
 
   const missingLabels: string[] = [];
@@ -2627,6 +3061,44 @@ export async function verifyPopulatedDocxBlob(
     /^(?:(?:14|15)\s*[.)]\s*)?(?:Observations?\s*(?:and|&|\/)\s*Recommendations?\s*of\s*SAMD|SAMD\s*Observations?(?:\s*(?:and|&|\/)\s*Recommendations?)?)\b/i,
     ['#samdObservation#', '#samd#', '{{samdObservation}}']
   );
+
+  // Verify Section 7 (ii) Collateral schedules, valuation rows, and coverage %
+  const bp = memo.branchProposal;
+  if (hasCollateralSectionData(bp)) {
+    const sec7CollateralExpected =
+      checkBuiltIn ||
+      tplParagraphs.some((p) => /(?:\(\s*(?:b|ii)\s*\)|(?:b|ii)[.)])\s*Collateral\b/i.test(p)) ||
+      (bp?.section7ValuationRows?.length ?? 0) > 0;
+    if (sec7CollateralExpected) {
+      const firstSched = (bp?.section7CollateralSchedules ?? []).find((s) => s.trim() !== '');
+      if (firstSched && !containsSnippet(firstSched)) {
+        missingLabels.push('7(ii) Collateral Schedule');
+      }
+      const populatedValRow = (bp?.section7ValuationRows ?? []).find(
+        (r) =>
+          Boolean(r.origBranchMv?.trim()) ||
+          Boolean(r.presBranchMv?.trim()) ||
+          Boolean(r.presAvMv?.trim()) ||
+          Boolean(r.origBranchFsv?.trim()) ||
+          Boolean(r.presAvFsv?.trim())
+      );
+      if (populatedValRow) {
+        const sampleVal =
+          populatedValRow.presAvMv?.trim() ||
+          populatedValRow.presBranchMv?.trim() ||
+          populatedValRow.origBranchMv?.trim() ||
+          populatedValRow.origBranchFsv?.trim() ||
+          populatedValRow.presAvFsv?.trim() ||
+          '';
+        if (sampleVal && !containsSnippet(sampleVal)) {
+          missingLabels.push('7(ii) Collateral Valuation Table');
+        }
+      }
+      if (bp?.section7CoveragePct?.trim() && !containsSnippet(bp.section7CoveragePct)) {
+        missingLabels.push('7(ii) Collateral Coverage (%)');
+      }
+    }
+  }
 
   if (docType !== 'ic' && stageMemo) {
     const si = stageMemo.stageInputs;
@@ -2749,6 +3221,21 @@ export function renderTemplatePreviewBlocks(
       let text = applyPreviewReplacements(block.text || '', allTokenMap);
       if (/^(?:1\.\s*)?Nature of Business\s*:/i.test(text) && nonEmpty(ph['#54#']) && !block.text?.includes('#54#')) {
         text = `1. Nature of Business: ${ph['#54#']}`;
+      } else if (/^(?:(?:\(\s*(?:b|ii)\s*\)|(?:b|ii)[.)])\s*)?Collateral(?:\s+Security)?\s*:/i.test(text)) {
+        const bp = memo.branchProposal;
+        const cleanSchedules = (bp?.section7CollateralSchedules ?? []).filter((s) => s.trim() !== '');
+        const lines: string[] = [];
+        if (nonEmpty(bp?.section7CollateralNote)) {
+          lines.push(`(ii) Collateral: ${bp!.section7CollateralNote}`);
+        } else if (cleanSchedules.length > 0 || (bp?.section7ValuationRows?.length ?? 0) > 0) {
+          lines.push('(ii) Collateral:');
+        } else {
+          lines.push(text);
+        }
+        if (cleanSchedules.length > 0) {
+          lines.push(...cleanSchedules);
+        }
+        text = lines.join('\n');
       } else if (/^(?:8\.\s*)?Source of Repayment\s*:/i.test(text) && nonEmpty(memo.sourceOfRepayment)) {
         text = `8. Source of Repayment: ${memo.sourceOfRepayment}`;
       } else if (/^(?:(?:12|13)\s*[.)]\s*)?Branch\s+Visit\s+Report\s*:/i.test(text) && nonEmpty(memo.branchVisitReport)) {
@@ -2800,6 +3287,42 @@ export function renderTemplatePreviewBlocks(
         sr.branchReply,
       ]);
       return { type: 'table', rows: [...headerRows, ...mappedRows] };
+    }
+    if (
+      (/Value\s+of\s+the\s+mortgaged\s+properties/i.test(tableStr) ||
+        /Lowest\s+Security\s+value\s+Coverage/i.test(tableStr) ||
+        (/Schedule/i.test(tableStr) && /\bMV\b/.test(tableStr) && /\bFSV\b/.test(tableStr))) &&
+      memo.branchProposal &&
+      ((memo.branchProposal.section7ValuationRows?.length ?? 0) > 0 ||
+        nonEmpty(memo.branchProposal.section7CoveragePct))
+    ) {
+      const mvIdx = rows.findIndex(
+        (r) => r.some((c) => /^MV$/i.test(c.trim())) && r.some((c) => /^FSV$/i.test(c.trim()))
+      );
+      const hdrCount = mvIdx >= 0 ? mvIdx + 1 : Math.min(4, rows.length);
+      const headerRows = rows.slice(0, hdrCount);
+      const mappedValRows = (memo.branchProposal.section7ValuationRows ?? []).map((v) => [
+        v.schedule,
+        v.origBranchMv,
+        v.origBranchFsv,
+        v.origSurvMv,
+        v.origSurvFsv,
+        v.presBranchMv,
+        v.presBranchFsv,
+        v.presSurvMv,
+        v.presSurvFsv,
+        v.presAvMv,
+        v.presAvFsv,
+      ]);
+      const covPct = memo.branchProposal.section7CoveragePct?.trim() || '……………..%';
+      return {
+        type: 'table',
+        rows: [
+          ...headerRows,
+          ...mappedValRows,
+          [`Outstanding to Lowest Security value Coverage (%): ${covPct}`],
+        ],
+      };
     }
     return { type: 'table', rows };
   });

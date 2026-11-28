@@ -20,6 +20,27 @@ import {
   parseIndianNumber,
 } from '../utils/numberFormat';
 
+export function hasCollateralSectionData(bp: BranchProposalData | null | undefined): boolean {
+  if (!bp) return false;
+  if (bp.section7CollateralNote?.trim()) return true;
+  if ((bp.section7CollateralSchedules ?? []).some((s) => s.trim() !== '')) return true;
+  if (bp.section7CoveragePct?.trim()) return true;
+  return (bp.section7ValuationRows ?? []).some(
+    (r) =>
+      Boolean(r.schedule?.trim()) ||
+      Boolean(r.origBranchMv?.trim()) ||
+      Boolean(r.origBranchFsv?.trim()) ||
+      Boolean(r.origSurvMv?.trim()) ||
+      Boolean(r.origSurvFsv?.trim()) ||
+      Boolean(r.presBranchMv?.trim()) ||
+      Boolean(r.presBranchFsv?.trim()) ||
+      Boolean(r.presSurvMv?.trim()) ||
+      Boolean(r.presSurvFsv?.trim()) ||
+      Boolean(r.presAvMv?.trim()) ||
+      Boolean(r.presAvFsv?.trim())
+  );
+}
+
 export interface PlaceholderSpec {
   code: string;
   label: string;
@@ -144,8 +165,17 @@ export function resolveICMemo(
       if (manualEdited.sec7Security || ai.sec7Security.primaryTotal.trim()) {
         mergedBp.section7PrimaryTotal = ai.sec7Security.primaryTotal.trim();
       }
+      const aiHasCollateralDetails =
+        ai.sec7Security.collateralSchedules.length > 0 ||
+        ai.sec7Security.valuationRows.length > 0 ||
+        Boolean(ai.sec7Security.coveragePct.trim());
       if (manualEdited.sec7Security || ai.sec7Security.collateralNote.trim()) {
         mergedBp.section7CollateralNote = ai.sec7Security.collateralNote.trim();
+      } else if (
+        aiHasCollateralDetails &&
+        /^(?:N\/A|Nil|Not\s+Applicable|None)$/i.test((mergedBp.section7CollateralNote || '').trim())
+      ) {
+        mergedBp.section7CollateralNote = '';
       }
       if (manualEdited.sec7Security || ai.sec7Security.collateralSchedules.length > 0) {
         mergedBp.section7CollateralSchedules = ai.sec7Security.collateralSchedules;

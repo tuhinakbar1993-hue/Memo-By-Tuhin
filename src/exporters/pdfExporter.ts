@@ -20,23 +20,22 @@ async function waitForImagesAndFonts(root: HTMLElement): Promise<void> {
   if ('fonts' in document && document.fonts?.ready) {
     await document.fonts.ready.catch(() => undefined);
   }
-  const imgs = Array.from(root.querySelectorAll('img'));
-  await Promise.all(
-    imgs.map(
-      (img) =>
-        new Promise<void>((resolve) => {
-          if (img.complete && img.naturalWidth > 0) {
-            resolve();
-            return;
-          }
-          const finish = () => resolve();
-          img.addEventListener('load', finish, { once: true });
-          img.addEventListener('error', finish, { once: true });
-          window.setTimeout(finish, 2500);
-        })
-    )
+  const imgs = Array.from(root.querySelectorAll('img')).filter(
+    (img) => !(img.complete && img.naturalWidth > 0)
   );
-  // Allow one animation frame for layout settlement after fonts/images settle
+  if (imgs.length > 0) {
+    await Promise.all(
+      imgs.map(
+        (img) =>
+          new Promise<void>((resolve) => {
+            const finish = () => resolve();
+            img.addEventListener('load', finish, { once: true });
+            img.addEventListener('error', finish, { once: true });
+            window.setTimeout(finish, 1800);
+          })
+      )
+    );
+  }
   await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
 }
 
@@ -230,7 +229,7 @@ export async function generatePdfFromDocxBlob(docxBlob: Blob): Promise<Blob> {
           : Math.round(secWidthPx * A4_RATIO);
 
       const canvas = await html2canvas(sectionEl, {
-        scale: 2,
+        scale: 1.5,
         backgroundColor: '#ffffff',
         useCORS: true,
         logging: false,
@@ -259,7 +258,7 @@ export async function generatePdfFromDocxBlob(docxBlob: Blob): Promise<Blob> {
           pdf.addPage([singlePageWidthPt, pageHeightPt], orientation);
         }
 
-        const imgData = canvas.toDataURL('image/jpeg', 0.96);
+        const imgData = canvas.toDataURL('image/jpeg', 0.92);
         pdf.addImage(imgData, 'JPEG', 0, 0, singlePageWidthPt, secHeightPx * PX_TO_PT, undefined, 'FAST');
         continue;
       }
@@ -304,7 +303,7 @@ export async function generatePdfFromDocxBlob(docxBlob: Blob): Promise<Blob> {
           pdf.addPage([singlePageWidthPt, pageHeightPt], orientation);
         }
 
-        const sliceData = sliceCanvas.toDataURL('image/jpeg', 0.96);
+        const sliceData = sliceCanvas.toDataURL('image/jpeg', 0.92);
         pdf.addImage(sliceData, 'JPEG', 0, 0, singlePageWidthPt, pageHeightPt, undefined, 'FAST');
         yOffsetCanvas += sliceCanvasHeight;
       }

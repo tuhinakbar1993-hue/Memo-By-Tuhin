@@ -25,6 +25,7 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
+import { hasCollateralSectionData } from '../engines/icMemoEngine';
 import type {
   AiSectionsData,
   BatchScrutinyState,
@@ -353,10 +354,20 @@ function extractReadablePreviewTextAndSnippets(cleanHtml: string): {
     walk(child);
   }
 
+  let sampledSnippets = snippets;
+  if (snippets.length > 80) {
+    const picked: string[] = [];
+    const step = snippets.length / 80;
+    for (let k = 0; k < 80; k++) {
+      picked.push(snippets[Math.min(snippets.length - 1, Math.floor(k * step))]);
+    }
+    sampledSnippets = picked;
+  }
+
   return {
     visibleText: lines.join('\n'),
     badgeLabel,
-    previewSnippets: snippets.slice(0, 45),
+    previewSnippets: sampledSnippets,
   };
 }
 
@@ -953,26 +964,8 @@ export const ICMemoPreview: React.FC<ICMemoPreviewProps> = ({
           { particulars: 'iv) Margin held against existing LC & BG liability as on……..', value: '' },
         ];
 
-  const hasSec7CollateralData =
-    Boolean(bp?.section7CollateralNote?.trim()) ||
-    (bp?.section7CollateralSchedules?.length ?? 0) > 0 ||
-    Boolean(bp?.section7CoveragePct?.trim()) ||
-    Boolean(
-      bp?.section7ValuationRows?.some(
-        (r) =>
-          r.origBranchMv ||
-          r.origBranchFsv ||
-          r.origSurvMv ||
-          r.origSurvFsv ||
-          r.presBranchMv ||
-          r.presBranchFsv ||
-          r.presSurvMv ||
-          r.presSurvFsv ||
-          r.presAvMv ||
-          r.presAvFsv
-      )
-    );
-  const sec7Schedules = bp?.section7CollateralSchedules ?? [];
+  const hasSec7CollateralData = hasCollateralSectionData(bp);
+  const sec7Schedules = (bp?.section7CollateralSchedules ?? []).filter((s) => s.trim() !== '');
   const sec7ValRows = bp?.section7ValuationRows ?? [];
 
   const sec9Rows =

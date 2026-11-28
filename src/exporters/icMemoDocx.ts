@@ -19,6 +19,7 @@ import {
   VerticalAlign,
   WidthType,
 } from 'docx';
+import { hasCollateralSectionData } from '../engines/icMemoEngine';
 import type { ResolvedICMemo } from '../types/memo';
 
 export const FONT = 'Times New Roman';
@@ -204,17 +205,34 @@ export function pctWidths(pcts: number[], totalTwips = BODY_WIDTH_TWIPS): number
   return widths;
 }
 
+const imageBytesCache = new Map<string, Promise<Uint8Array | null>>();
+
 export async function fetchImageBytes(url: string): Promise<Uint8Array | null> {
-  try {
-    const res = await fetch(url);
-    if (!res.ok) return null;
-    const contentType = res.headers.get('content-type') ?? '';
-    if (/text\/html/i.test(contentType)) return null;
-    const buf = await res.arrayBuffer();
-    return new Uint8Array(buf);
-  } catch {
-    return null;
-  }
+  const existing = imageBytesCache.get(url);
+  if (existing) return existing;
+
+  const task = (async () => {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) {
+        imageBytesCache.delete(url);
+        return null;
+      }
+      const contentType = res.headers.get('content-type') ?? '';
+      if (/text\/html/i.test(contentType)) {
+        imageBytesCache.delete(url);
+        return null;
+      }
+      const buf = await res.arrayBuffer();
+      return new Uint8Array(buf);
+    } catch {
+      imageBytesCache.delete(url);
+      return null;
+    }
+  })();
+
+  imageBytesCache.set(url, task);
+  return task;
 }
 
 export function valOrToken(ph: Record<string, string>, code: string): string {
@@ -1287,26 +1305,8 @@ export function buildICMemoCoreBlocks(
   ];
   const sec7Primary =
     bp?.section7PrimaryRows && bp.section7PrimaryRows.length > 0 ? bp.section7PrimaryRows : defaultSec7Primary;
-  const hasSec7CollateralData =
-    Boolean(bp?.section7CollateralNote?.trim()) ||
-    (bp?.section7CollateralSchedules?.length ?? 0) > 0 ||
-    Boolean(bp?.section7CoveragePct?.trim()) ||
-    Boolean(
-      bp?.section7ValuationRows?.some(
-        (r) =>
-          r.origBranchMv ||
-          r.origBranchFsv ||
-          r.origSurvMv ||
-          r.origSurvFsv ||
-          r.presBranchMv ||
-          r.presBranchFsv ||
-          r.presSurvMv ||
-          r.presSurvFsv ||
-          r.presAvMv ||
-          r.presAvFsv
-      )
-    );
-  const schedules = bp?.section7CollateralSchedules ?? [];
+  const hasSec7CollateralData = hasCollateralSectionData(bp);
+  const schedules = (bp?.section7CollateralSchedules ?? []).filter((s) => s.trim() !== '');
   const valRows = bp?.section7ValuationRows ?? [];
 
   const sec7PrimCols = pctWidths([75, 25]);

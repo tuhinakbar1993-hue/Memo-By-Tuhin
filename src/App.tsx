@@ -17,6 +17,7 @@ import {
   verifyPopulatedDocxBlob,
 } from './exporters/docxTemplateEngine';
 import { generatePdfFromDocxBlob, generateSynchronizedDocxBlob } from './exporters/pdfExporter';
+import { createEmptyBranchProposal } from './parsers/branchProposalParser';
 import {
   detectDocumentKeyFromFile,
   parseAccountStatementPdf,
@@ -2600,13 +2601,15 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
+  const previewSyncCacheRef = useRef<Map<string, AiPreviewSyncResult>>(new Map());
+
   const prepareVerifiedSynchronizedExport = async (docType: MemoDocType) => {
     const activeTemplate = templates[docType];
     let liveSnapshot: PreviewCaptureSnapshot | null = null;
     if (docType === 'ic') {
       liveSnapshot = captureLivePreviewRef.current?.() ?? null;
       if (liveSnapshot?.hadOpenInlineEditors) {
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 40));
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 16));
         liveSnapshot = captureLivePreviewRef.current?.() ?? liveSnapshot;
       }
     }
@@ -2618,44 +2621,66 @@ export default function App() {
             : flushPreviewHtmlRef.current?.() ?? caseRef.current.icPreviewHtml ?? null)
         : null;
 
-    // Flush any queued microtask/state updates and persist central case data immediately
-    await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
-    await persistCentralCaseNow(true);
+    // Persist central case state concurrently while building export blobs (zero blocking wait)
+    const persistPromise = persistCentralCaseNow(true);
     let syncedMemo = syncAppliedSnapshotFromRef();
 
     let aiBindings = null;
     let extraPreviewSections: Array<{ heading: string; content: string }> = [];
 
-    if (docType === 'ic' && liveSnapshot?.visibleText?.trim()) {
-      const templateSlots = activeTemplate
-        ? await extractTemplateSlotCatalog(activeTemplate.bytes)
-        : [];
-      const response = await fetch('/api/gemini/synchronize-preview', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          previewText: liveSnapshot.visibleText,
-          hasCustomTemplate: Boolean(activeTemplate),
-          isCustomEdited: liveSnapshot.isCustomEdited,
-          templateSlots,
-          currentMemo: {
-            placeholders: syncedMemo.placeholders,
-            justificationLines: syncedMemo.justificationLines,
-            sourceOfRepayment: syncedMemo.sourceOfRepayment,
-            branchVisitReport: syncedMemo.branchVisitReport,
-            sec13BranchRecommendation: syncedMemo.sec13BranchRecommendation,
-            sec14IccdRecommendation: syncedMemo.sec14IccdRecommendation,
-            samdObservation: syncedMemo.samdObservation,
-            sec2NonFundedNote: syncedMemo.sec2NonFundedNote,
-            sec7OthersNote: syncedMemo.sec7OthersNote,
-            previousBoardDecisions: syncedMemo.branchProposal?.previousBoardDecisions || '',
-          },
-        }),
-      });
-      const syncResult = await parseJsonResponse<AiPreviewSyncResult>(
-        response,
-        'AI preview synchronization failed'
-      );
+    // Only invoke AI preview synchronization when mapping onto an uploaded custom .docx template
+    // (built-in and direct-HTML preview exports are already 100% deterministic from state/DOM -> 0ms sync wait!)
+    if (docType === 'ic' && activeTemplate && liveSnapshot?.visibleText?.trim()) {
+      const templateSlots = await extractTemplateSlotCatalog(activeTemplate.bytes);
+      const bp = syncedMemo.branchProposal;
+      const currentMemoPayload = {
+        placeholders: syncedMemo.placeholders,
+        justificationLines: syncedMemo.justificationLines,
+        sourceOfRepayment: syncedMemo.sourceOfRepayment,
+        branchVisitReport: syncedMemo.branchVisitReport,
+        sec13BranchRecommendation: syncedMemo.sec13BranchRecommendation,
+        sec14IccdRecommendation: syncedMemo.sec14IccdRecommendation,
+        samdObservation: syncedMemo.samdObservation,
+        sec2NonFundedNote: syncedMemo.sec2NonFundedNote,
+        sec7OthersNote: syncedMemo.sec7OthersNote,
+        previousBoardDecisions: bp?.previousBoardDecisions || '',
+        sec7Security: bp
+          ? {
+              primaryNote: bp.section7PrimaryNote,
+              primaryRows: bp.section7PrimaryRows,
+              primaryTotal: bp.section7PrimaryTotal,
+              collateralNote: bp.section7CollateralNote,
+              collateralSchedules: bp.section7CollateralSchedules,
+              valuationRows: bp.section7ValuationRows,
+              coveragePct: bp.section7CoveragePct,
+            }
+          : null,
+      };
+      const cacheKey = `${activeTemplate.fileName}:${activeTemplate.fileSize}:${activeTemplate.uploadedAt}::${liveSnapshot.visibleText.length}:${liveSnapshot.visibleText.slice(0, 400)}:${liveSnapshot.visibleText.slice(-400)}::${JSON.stringify(currentMemoPayload)}`;
+
+      let syncResult = previewSyncCacheRef.current.get(cacheKey);
+      if (!syncResult) {
+        const response = await fetch('/api/gemini/synchronize-preview', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            previewText: liveSnapshot.visibleText,
+            hasCustomTemplate: true,
+            isCustomEdited: liveSnapshot.isCustomEdited,
+            templateSlots,
+            currentMemo: currentMemoPayload,
+          }),
+        });
+        syncResult = await parseJsonResponse<AiPreviewSyncResult>(
+          response,
+          'AI preview synchronization failed'
+        );
+        previewSyncCacheRef.current.set(cacheKey, syncResult);
+        if (previewSyncCacheRef.current.size > 20) {
+          const oldestKey = previewSyncCacheRef.current.keys().next().value;
+          if (oldestKey !== undefined) previewSyncCacheRef.current.delete(oldestKey);
+        }
+      }
 
       const mergedPlaceholders = { ...syncedMemo.placeholders };
       for (const upd of syncResult.placeholderUpdates || []) {
@@ -2672,14 +2697,45 @@ export default function App() {
         syncedMemo.justificationLines;
       if (nextJust) mergedPlaceholders['#51#'] = nextJust;
 
-      const nextBp = syncedMemo.branchProposal
-        ? {
-            ...syncedMemo.branchProposal,
-            previousBoardDecisions:
-              nu.previousBoardDecisions?.trim() ||
-              syncedMemo.branchProposal.previousBoardDecisions,
+      const s7 = syncResult.sec7Updates;
+      const baseBp = syncedMemo.branchProposal
+        ? { ...syncedMemo.branchProposal }
+        : s7
+          ? createEmptyBranchProposal()
+          : null;
+
+      if (baseBp) {
+        if (nu.previousBoardDecisions?.trim()) {
+          baseBp.previousBoardDecisions = nu.previousBoardDecisions.trim();
+        }
+        if (s7) {
+          if (s7.primaryNote?.trim()) baseBp.section7PrimaryNote = s7.primaryNote.trim();
+          if (Array.isArray(s7.primaryRows) && s7.primaryRows.length > 0) {
+            baseBp.section7PrimaryRows = s7.primaryRows;
           }
-        : null;
+          if (s7.primaryTotal?.trim()) baseBp.section7PrimaryTotal = s7.primaryTotal.trim();
+
+          const s7Schedules = Array.isArray(s7.collateralSchedules)
+            ? s7.collateralSchedules.map((s) => s.trim()).filter(Boolean)
+            : [];
+          const s7ValRows = Array.isArray(s7.valuationRows) ? s7.valuationRows : [];
+          const s7Cov = s7.coveragePct?.trim() || '';
+          const hasS7CollateralDetails =
+            s7Schedules.length > 0 || s7ValRows.length > 0 || Boolean(s7Cov);
+
+          if (s7.collateralNote?.trim()) {
+            baseBp.section7CollateralNote = s7.collateralNote.trim();
+          } else if (
+            hasS7CollateralDetails &&
+            /^(?:N\/A|Nil|Not\s+Applicable|None)$/i.test((baseBp.section7CollateralNote || '').trim())
+          ) {
+            baseBp.section7CollateralNote = '';
+          }
+          if (s7Schedules.length > 0) baseBp.section7CollateralSchedules = s7Schedules;
+          if (s7ValRows.length > 0) baseBp.section7ValuationRows = s7ValRows;
+          if (s7Cov) baseBp.section7CoveragePct = s7Cov;
+        }
+      }
 
       syncedMemo = {
         ...syncedMemo,
@@ -2694,7 +2750,7 @@ export default function App() {
         samdObservation: nu.samdObservation?.trim() || syncedMemo.samdObservation,
         sec2NonFundedNote: nu.sec2NonFundedNote?.trim() || syncedMemo.sec2NonFundedNote,
         sec7OthersNote: nu.sec7OthersNote?.trim() || syncedMemo.sec7OthersNote,
-        branchProposal: nextBp,
+        branchProposal: baseBp,
       };
       aiBindings = syncResult.templateBindings ?? [];
       extraPreviewSections = (syncResult.extraPreviewSections ?? []).filter(
@@ -2720,16 +2776,20 @@ export default function App() {
             (extraPreviewSections.length > 0 && liveSnapshot?.html ? liveSnapshot.html : null))
         : null;
 
-    let docxBlob = await generateSynchronizedDocxBlob(
-      docType,
-      syncedMemo,
-      activeTemplate,
-      syncedStageMemo,
-      previewHtmlForDocx,
-      { aiBindings, extraPreviewSections }
-    );
+    const [docxBlob] = await Promise.all([
+      generateSynchronizedDocxBlob(
+        docType,
+        syncedMemo,
+        activeTemplate,
+        syncedStageMemo,
+        previewHtmlForDocx,
+        { aiBindings, extraPreviewSections }
+      ),
+      persistPromise,
+    ]);
+    let finalDocxBlob = docxBlob;
     let verification = await verifyPopulatedDocxBlob(
-      docxBlob,
+      finalDocxBlob,
       syncedMemo,
       docType,
       activeTemplate,
@@ -2741,7 +2801,7 @@ export default function App() {
     );
 
     if (!verification.verified && docType === 'ic' && !activeTemplate && !previewHtmlForDocx && liveSnapshot?.html) {
-      docxBlob = await generateSynchronizedDocxBlob(
+      finalDocxBlob = await generateSynchronizedDocxBlob(
         docType,
         syncedMemo,
         null,
@@ -2749,7 +2809,7 @@ export default function App() {
         liveSnapshot.html
       );
       verification = await verifyPopulatedDocxBlob(
-        docxBlob,
+        finalDocxBlob,
         syncedMemo,
         docType,
         null,
@@ -2769,7 +2829,7 @@ export default function App() {
 
     const acct = syncedMemo.placeholders['#2#'] || 'Draft';
     const safeName = acct.replace(/[^A-Za-z0-9_-]/g, '_');
-    return { docxBlob, safeName };
+    return { docxBlob: finalDocxBlob, safeName };
   };
 
   const handleDownloadDocx = async (docType: MemoDocType = 'ic') => {
