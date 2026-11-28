@@ -1343,9 +1343,94 @@ export async function parseCibReportPdf(
   });
 }
 
+const COF_EXPLICIT_OVER_LABEL_RE =
+  /surpluse?\s*\/?\s*deficit(?:\s+of\s+realization)?\s+over\s+cost\s+of\s+fund/i;
+const COF_REALIZATION_LABEL_RE =
+  /surpluse?\s*\/?\s*deficit\s+of\s+realization/i;
+
+function matchCofLabelPriority(text: string): number {
+  const cleaned = cleanText(text);
+  if (!cleaned) return 0;
+  if (COF_EXPLICIT_OVER_LABEL_RE.test(cleaned)) return 2;
+  if (COF_REALIZATION_LABEL_RE.test(cleaned)) return 1;
+  return 0;
+}
+
+function isMillionUnitText(text: string): boolean {
+  return /\bmillions?\b|\bin\s+mill?ions?\b|\(\s*mn\.?\s*\)|\bmn\.?\s*(?:bdt|tk)/i.test(text);
+}
+
+function parseCofNumericCandidate(
+  rawTyped: string | number | null | undefined,
+  rawDisp?: string
+): { value: number; isMillion: boolean } | null {
+  if (typeof rawTyped === 'number' && Number.isFinite(rawTyped)) {
+    const dispText = (rawDisp ?? '').trim();
+    return {
+      value: rawTyped,
+      isMillion: dispText ? isMillionUnitText(dispText) : false,
+    };
+  }
+
+  const rawText = cleanText(
+    rawTyped !== null && rawTyped !== undefined ? String(rawTyped) : rawDisp ?? ''
+  );
+  if (!rawText || rawText.startsWith('=')) return null;
+
+  const hasMillion = isMillionUnitText(rawText);
+  const stripped = rawText
+    .replace(/\(\s*(?:in\s+)?(?:millions?|mn\.?|bdt|tk\.?|taka)\s*\)/gi, '')
+    .replace(/\b(?:in\s+)?(?:millions?|mn\.?)\b/gi, '')
+    .trim();
+
+  const val = parseIndianNumber(stripped);
+  if (val === null) return null;
+  return { value: val, isMillion: hasMillion };
+}
+
+function extractInlineCofValue(cellText: string): { value: number; isMillion: boolean } | null {
+  const cleaned = cleanText(cellText);
+  const match =
+    cleaned.match(
+      /surpluse?\s*\/?\s*deficit(?:\s+of\s+realization)?\s+over\s+cost\s+of\s+fund(?:\s*\([^)]*\))?(.*)$/i
+    ) ||
+    cleaned.match(/surpluse?\s*\/?\s*deficit\s+of\s+realization(?:\s*\([^)]*\))?(.*)$/i);
+  if (!match) return null;
+
+  const tail = cleanText(match[1].replace(/^[:=\-\u2013\s]+(?=[(\d\u2212-])/, '').replace(/^[:=]\s*/, ''));
+  if (!tail) return null;
+  return parseCofNumericCandidate(tail);
+}
+
+function buildCofSuccessData(
+  value: number,
+  isMillion: boolean,
+  matchedLabel: string
+): CostOfFundData {
+  const unroundedMillion = isMillion ? value : value / 1_000_000;
+  const surplusDeficitBDT = isMillion ? value * 1_000_000 : value;
+  return {
+    surplusDeficitBDT,
+    unroundedMillion,
+    matchedLabel,
+    unitDetected: isMillion ? 'Million BDT' : 'BDT',
+    needsManualReview: false,
+  };
+}
+
+function buildCofReviewData(reason: string, matchedLabel = ''): CostOfFundData {
+  return {
+    surplusDeficitBDT: null,
+    unroundedMillion: null,
+    matchedLabel: matchedLabel || undefined,
+    needsManualReview: true,
+    reviewReason: reason,
+  };
+}
+
 /**
  * 7. Cost of Fund (.xlsx / .xls / .csv, Word .docx, or .pdf)
- * Extracts "Surplus/Deficit of realization over cost of fund" -> #31#
+ * Extracts "Surpluse/Deficit over Cost of Fund" or "Surpluse/Deficit of realization over cost of fund" -> #31#
  */
 export async function parseCostOfFundFile(
   file: File,
@@ -1364,77 +1449,321 @@ export async function parseCostOfFundFile(
     onStage?.('Reading Word (.docx)...');
     const docx = await extractDocxContent(file);
     onStage?.('Extracting cost of fund...');
-    let surplusDeficitBDT: number | null = null;
+
+    type Candidate = { priority: number; value: number; isMillion: boolean; label: string };
+    const candidates: Candidate[] = [];
+    let matchedLabelSeen = '';
 
     for (const tbl of docx.tables) {
-      for (const row of tbl.rows) {
-        const hasTarget = row.some((c) =>
-          /surpluse?\s*\/?\s*deficit\s+of\s+realization/i.test(c)
-        );
-        if (hasTarget) {
-          for (let c = row.length - 1; c >= 0; c--) {
-            const val = parseIndianNumber(row[c]);
-            if (val !== null) {
-              surplusDeficitBDT = val;
+      for (let r = 0; r < tbl.rows.length; r++) {
+        const row = tbl.rows[r];
+        for (let c = 0; c < row.length; c++) {
+          const prio = matchCofLabelPriority(row[c]);
+          if (prio === 0) continue;
+          const label = cleanText(row[c]);
+          if (!matchedLabelSeen) matchedLabelSeen = label;
+
+          const inlineVal = extractInlineCofValue(row[c]);
+          if (inlineVal) {
+            candidates.push({
+              priority: prio,
+              value: inlineVal.value,
+              isMillion: inlineVal.isMillion || isMillionUnitText(label),
+              label,
+            });
+            continue;
+          }
+
+          const rowHasMillion = isMillionUnitText(label) || row.slice(c + 1).some((cell) => isMillionUnitText(cell));
+          let foundRight = false;
+          for (let k = c + 1; k < row.length; k++) {
+            const parsed = parseCofNumericCandidate(row[k]);
+            if (parsed) {
+              candidates.push({
+                priority: prio,
+                value: parsed.value,
+                isMillion: parsed.isMillion || rowHasMillion,
+                label,
+              });
+              foundRight = true;
               break;
             }
           }
-          if (surplusDeficitBDT !== null) break;
+
+          // Vertical header fallback if value sits directly below the label column
+          if (!foundRight && r + 1 < tbl.rows.length) {
+            const belowParsed = parseCofNumericCandidate(tbl.rows[r + 1]?.[c]);
+            if (belowParsed) {
+              candidates.push({
+                priority: prio,
+                value: belowParsed.value,
+                isMillion: belowParsed.isMillion || isMillionUnitText(label),
+                label,
+              });
+            }
+          }
         }
       }
-      if (surplusDeficitBDT !== null) break;
     }
 
-    if (surplusDeficitBDT === null) {
+    if (candidates.length === 0) {
       for (const line of docx.lines) {
-        if (/surpluse?\s*\/?\s*deficit\s+of\s+realization/i.test(line)) {
-          const tokens = line.split(/\s+|\|/);
-          for (let i = tokens.length - 1; i >= 0; i--) {
-            const val = parseIndianNumber(tokens[i]);
-            if (val !== null) {
-              surplusDeficitBDT = val;
+        const prio = matchCofLabelPriority(line);
+        if (prio === 0) continue;
+        if (!matchedLabelSeen) matchedLabelSeen = cleanText(line);
+
+        const inlineVal = extractInlineCofValue(line);
+        if (inlineVal) {
+          candidates.push({
+            priority: prio,
+            value: inlineVal.value,
+            isMillion: inlineVal.isMillion || isMillionUnitText(line),
+            label: cleanText(line),
+          });
+          continue;
+        }
+
+        const segments = line.split('|').map((s) => s.trim()).filter(Boolean);
+        const labelIdx = segments.findIndex((s) => matchCofLabelPriority(s) > 0);
+        if (labelIdx !== -1) {
+          for (let k = labelIdx + 1; k < segments.length; k++) {
+            const parsed = parseCofNumericCandidate(segments[k]);
+            if (parsed) {
+              candidates.push({
+                priority: prio,
+                value: parsed.value,
+                isMillion: parsed.isMillion || isMillionUnitText(line),
+                label: segments[labelIdx],
+              });
               break;
             }
           }
-          if (surplusDeficitBDT !== null) break;
         }
       }
     }
 
-    return setCachedParse('cof', file, { data: { surplusDeficitBDT }, rawText: docx.rawText });
+    if (candidates.length > 0) {
+      const maxPrio = Math.max(...candidates.map((cand) => cand.priority));
+      const best = candidates.filter((cand) => cand.priority === maxPrio);
+      const chosen = best[0];
+      return setCachedParse('cof', file, {
+        data: buildCofSuccessData(chosen.value, chosen.isMillion, chosen.label),
+        rawText: docx.rawText,
+      });
+    }
+
+    const reason = matchedLabelSeen
+      ? `Found "${matchedLabelSeen}" in Cost of Fund, but could not identify an associated numeric value. Please review and enter #31# manually.`
+      : 'Could not find "Surpluse/Deficit over Cost of Fund" in the Cost of Fund Word document. Please review and enter #31# manually.';
+    return setCachedParse('cof', file, {
+      data: buildCofReviewData(reason, matchedLabelSeen),
+      rawText: docx.rawText,
+    });
   }
 
   if (isExcelFile(file)) {
     onStage?.('Reading Excel workbook...');
     const excel = await extractExcelContent(file);
-    onStage?.('Scanning sheets...');
+    onStage?.('Scanning worksheets...');
 
-    let surplusDeficitBDT: number | null = null;
+    type ExcelCandidate = {
+      priority: number;
+      value: number;
+      isMillion: boolean;
+      label: string;
+      sheetName: string;
+    };
+    const candidates: ExcelCandidate[] = [];
+    let matchedLabelSeen = '';
+    let sawUncachedFormula = false;
+    let sawAmbiguousColumn = false;
 
     for (const sheet of excel.sheets) {
       for (let r = 0; r < sheet.rows.length; r++) {
         const dispRow = sheet.rows[r];
         const typedRow = sheet.typedRows[r];
-        const hasTargetLabel = dispRow.some((cell) =>
-          /surpluse?\s*\/?\s*deficit\s+of\s+realization/i.test(cell)
-        );
+        const uncachedRow = sheet.uncachedFormulaGrid?.[r];
 
-        if (hasTargetLabel) {
-          for (let c = typedRow.length - 1; c >= 0; c--) {
-            const val = parseIndianNumber(typedRow[c] ?? dispRow[c]);
-            if (val !== null) {
-              surplusDeficitBDT = val;
-              break;
+        for (let c = 0; c < dispRow.length; c++) {
+          const cellLabel = cleanText(dispRow[c]);
+          const prio = matchCofLabelPriority(cellLabel);
+          if (prio === 0) continue;
+
+          if (!matchedLabelSeen) matchedLabelSeen = cellLabel;
+
+          // 1. Inline value inside the same cell after the label
+          const inlineVal = extractInlineCofValue(cellLabel);
+          if (inlineVal) {
+            candidates.push({
+              priority: prio,
+              value: inlineVal.value,
+              isMillion: inlineVal.isMillion || isMillionUnitText(cellLabel),
+              label: cellLabel,
+              sheetName: sheet.name,
+            });
+            continue;
+          }
+
+          // 2. Horizontal scan strictly to the right of the label column (prevents grabbing left-hand serial numbers)
+          const rightNums: Array<{ col: number; value: number; isMillion: boolean }> = [];
+          let rowHasUncachedFormula = false;
+          for (let k = c + 1; k < dispRow.length; k++) {
+            if (uncachedRow?.[k]) {
+              rowHasUncachedFormula = true;
+            }
+            const parsed = parseCofNumericCandidate(typedRow[k], dispRow[k]);
+            if (parsed) {
+              rightNums.push({ col: k, ...parsed });
             }
           }
-          if (surplusDeficitBDT !== null) break;
+
+          const rowUnitIsMillion =
+            isMillionUnitText(cellLabel) ||
+            dispRow.slice(c + 1).some((cell) => isMillionUnitText(cell));
+
+          if (rightNums.length === 1) {
+            const pick = rightNums[0];
+            const headerWindow = sheet.rows
+              .slice(Math.max(0, r - 3), r)
+              .map((hr) => hr[pick.col] ?? '')
+              .join(' ');
+            const isMillion = pick.isMillion || rowUnitIsMillion || isMillionUnitText(headerWindow);
+            candidates.push({
+              priority: prio,
+              value: pick.value,
+              isMillion,
+              label: cellLabel,
+              sheetName: sheet.name,
+            });
+            continue;
+          }
+
+          if (rightNums.length > 1) {
+            // Multiple numeric cells on same row -> match against relevant header above column, else nearest right cell
+            let preferred = rightNums[0];
+            for (const cand of rightNums) {
+              const colHeader = sheet.rows
+                .slice(Math.max(0, r - 4), r)
+                .map((hr) => hr[cand.col] ?? '')
+                .join(' ');
+              if (/surpluse?\s*\/?\s*deficit|amount|total|net|value|bdt|million/i.test(colHeader)) {
+                preferred = cand;
+                break;
+              }
+            }
+            const headerWindow = sheet.rows
+              .slice(Math.max(0, r - 3), r)
+              .map((hr) => hr[preferred.col] ?? '')
+              .join(' ');
+            candidates.push({
+              priority: prio,
+              value: preferred.value,
+              isMillion: preferred.isMillion || rowUnitIsMillion || isMillionUnitText(headerWindow),
+              label: cellLabel,
+              sheetName: sheet.name,
+            });
+            continue;
+          }
+
+          if (rowHasUncachedFormula) {
+            sawUncachedFormula = true;
+            continue;
+          }
+
+          // 3. Vertical / column-header scan directly below (r, c)
+          const colCandidates: Array<{ rowIdx: number; value: number; isMillion: boolean; isTotal: boolean }> = [];
+          let unitBelow = false;
+          for (let rr = r + 1; rr < Math.min(sheet.rows.length, r + 25); rr++) {
+            const belowDisp = cleanText(sheet.rows[rr]?.[c] ?? '');
+            const belowTyped = sheet.typedRows[rr]?.[c];
+            const belowRowText = cleanText(sheet.rows[rr].join(' '));
+
+            if (sheet.uncachedFormulaGrid?.[rr]?.[c]) {
+              sawUncachedFormula = true;
+            }
+            if (
+              /^\(?\s*(?:bdt|tk\.?|taka|in\s+millions?|millions?(?:\s+bdt)?|mn\.?|amount)\s*\)?$/i.test(belowDisp)
+            ) {
+              if (isMillionUnitText(belowDisp)) unitBelow = true;
+              continue;
+            }
+            if (matchCofLabelPriority(belowDisp) > 0 && rr > r + 1) break;
+
+            const parsed = parseCofNumericCandidate(belowTyped, belowDisp);
+            if (parsed) {
+              colCandidates.push({
+                rowIdx: rr,
+                value: parsed.value,
+                isMillion: parsed.isMillion || unitBelow || isMillionUnitText(cellLabel),
+                isTotal: /\b(?:grand\s*)?total\b/i.test(belowRowText),
+              });
+            }
+          }
+
+          if (colCandidates.length > 0) {
+            const totalPick = colCandidates.find((x) => x.isTotal);
+            if (totalPick) {
+              candidates.push({
+                priority: prio,
+                value: totalPick.value,
+                isMillion: totalPick.isMillion,
+                label: cellLabel,
+                sheetName: sheet.name,
+              });
+            } else if (colCandidates.length === 1) {
+              candidates.push({
+                priority: prio,
+                value: colCandidates[0].value,
+                isMillion: colCandidates[0].isMillion,
+                label: cellLabel,
+                sheetName: sheet.name,
+              });
+            } else {
+              sawAmbiguousColumn = true;
+            }
+          }
         }
       }
-      if (surplusDeficitBDT !== null) break;
     }
 
+    if (candidates.length > 0) {
+      const maxPrio = Math.max(...candidates.map((cand) => cand.priority));
+      const best = candidates.filter((cand) => cand.priority === maxPrio);
+
+      // Verify consistency if the exact same highest-priority label appeared multiple times
+      const first = best[0];
+      const hasConflict = best.some((cand) => {
+        const firstBDT = first.isMillion ? first.value * 1_000_000 : first.value;
+        const candBDT = cand.isMillion ? cand.value * 1_000_000 : cand.value;
+        return Math.abs(firstBDT - candBDT) > 0.01;
+      });
+
+      if (hasConflict) {
+        return setCachedParse('cof', file, {
+          data: buildCofReviewData(
+            `Multiple conflicting numeric values were found for "${first.label}" in the Cost of Fund workbook. Please review and enter #31# manually.`,
+            first.label
+          ),
+          rawText: excel.rawText,
+        });
+      }
+
+      return setCachedParse('cof', file, {
+        data: buildCofSuccessData(first.value, first.isMillion, first.label),
+        rawText: excel.rawText,
+      });
+    }
+
+    const reason = sawUncachedFormula
+      ? `Found "${matchedLabelSeen || 'Surpluse/Deficit over Cost of Fund'}" in Excel, but the value cell contains an uncached or errored formula without a calculated numerical result. Save the workbook in Excel or enter #31# manually.`
+      : sawAmbiguousColumn
+        ? `Found column "${matchedLabelSeen}" with multiple values and no clear total row. Please verify and enter #31# manually.`
+        : matchedLabelSeen
+          ? `Found "${matchedLabelSeen}" in the Cost of Fund workbook, but no associated numeric value was found. Please review and enter #31# manually.`
+          : 'Could not locate "Surpluse/Deficit over Cost of Fund" in the Cost of Fund workbook. Please review and enter #31# manually.';
+
     return setCachedParse('cof', file, {
-      data: { surplusDeficitBDT },
+      data: buildCofReviewData(reason, matchedLabelSeen),
       rawText: excel.rawText,
     });
   }
@@ -1443,29 +1772,116 @@ export async function parseCostOfFundFile(
   onStage?.('Reading PDF text...');
   const { lines, rawText } = await extractPdfLines(file);
   onStage?.('Extracting cost of fund...');
-  let surplusDeficitBDT: number | null = null;
+
+  let matchedLabelSeen = '';
+  let bestCandidate: { priority: number; value: number; isMillion: boolean; label: string } | null = null;
+
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (/surpluse?\s*\/?\s*deficit\s+of\s+realization(?:\s+over\s+cost\s+of\s+fund)?/i.test(line.text)) {
-      const nums = line.items
-        .map((it) => parseIndianNumber(it.text))
-        .filter((n): n is number => n !== null);
-      if (nums.length > 0) {
-        surplusDeficitBDT = nums[nums.length - 1];
-        break;
+    const prio = matchCofLabelPriority(line.text);
+    if (prio === 0) continue;
+
+    if (!matchedLabelSeen) matchedLabelSeen = cleanText(line.text);
+
+    // 1. Extract substring strictly following the label on the same line (preserves signs like "-", "(...)")
+    const inlineVal = extractInlineCofValue(line.text);
+    if (inlineVal) {
+      const candidate = {
+        priority: prio,
+        value: inlineVal.value,
+        isMillion: inlineVal.isMillion || isMillionUnitText(line.text),
+        label: cleanText(line.text),
+      };
+      if (!bestCandidate || candidate.priority > bestCandidate.priority) {
+        bestCandidate = candidate;
       }
-      if (i + 1 < lines.length) {
-        const nextNums = lines[i + 1].items
-          .map((it) => parseIndianNumber(it.text))
-          .filter((n): n is number => n !== null);
-        if (nextNums.length > 0) {
-          surplusDeficitBDT = nextNums[nextNums.length - 1];
-          break;
+      if (candidate.priority === 2) break;
+      continue;
+    }
+
+    // 2. Check items on the same visual line strictly right of the label tokens
+    const labelItemIdx = line.items.findIndex((it) => /fund|realization|deficit|surpluse?/i.test(it.text));
+    const rightItems =
+      labelItemIdx >= 0 ? line.items.slice(labelItemIdx + 1) : line.items;
+
+    const rightNums = rightItems
+      .map((it) => parseCofNumericCandidate(it.text))
+      .filter((n): n is { value: number; isMillion: boolean } => n !== null);
+
+    if (rightNums.length > 0) {
+      const pick = rightNums[rightNums.length - 1];
+      const candidate = {
+        priority: prio,
+        value: pick.value,
+        isMillion: pick.isMillion || isMillionUnitText(line.text),
+        label: cleanText(line.text),
+      };
+      if (!bestCandidate || candidate.priority > bestCandidate.priority) {
+        bestCandidate = candidate;
+      }
+      if (candidate.priority === 2) break;
+      continue;
+    }
+
+    // 3. Check joined trailing tokens in case "-" or "(" was separated into its own PDF text item
+    if (rightItems.length > 0) {
+      const joinedTail = cleanText(rightItems.map((it) => it.text).join(' '));
+      const tailParsed = parseCofNumericCandidate(joinedTail);
+      if (tailParsed) {
+        const candidate = {
+          priority: prio,
+          value: tailParsed.value,
+          isMillion: tailParsed.isMillion || isMillionUnitText(line.text),
+          label: cleanText(line.text),
+        };
+        if (!bestCandidate || candidate.priority > bestCandidate.priority) {
+          bestCandidate = candidate;
         }
+        if (candidate.priority === 2) break;
+        continue;
+      }
+    }
+
+    // 4. Next line fallback if label sat alone on line i
+    if (i + 1 < lines.length && matchCofLabelPriority(lines[i + 1].text) === 0) {
+      const nextLine = lines[i + 1];
+      const nextParsed =
+        parseCofNumericCandidate(nextLine.text) ||
+        nextLine.items
+          .map((it) => parseCofNumericCandidate(it.text))
+          .filter((n): n is { value: number; isMillion: boolean } => n !== null)
+          .pop() ||
+        null;
+      if (nextParsed) {
+        const candidate = {
+          priority: prio,
+          value: nextParsed.value,
+          isMillion: nextParsed.isMillion || isMillionUnitText(line.text) || isMillionUnitText(nextLine.text),
+          label: cleanText(line.text),
+        };
+        if (!bestCandidate || candidate.priority > bestCandidate.priority) {
+          bestCandidate = candidate;
+        }
+        if (candidate.priority === 2) break;
       }
     }
   }
-  return setCachedParse('cof', file, { data: { surplusDeficitBDT }, rawText });
+
+  if (bestCandidate) {
+    return setCachedParse('cof', file, {
+      data: buildCofSuccessData(bestCandidate.value, bestCandidate.isMillion, bestCandidate.label),
+      rawText,
+    });
+  }
+
+  const reason = matchedLabelSeen
+    ? `Found "${matchedLabelSeen}" in Cost of Fund PDF, but no associated numeric value could be extracted. Please review and enter #31# manually.`
+    : 'Could not identify "Surpluse/Deficit over Cost of Fund" in Cost of Fund PDF. Please review and enter #31# manually.';
+
+  return setCachedParse('cof', file, {
+    data: buildCofReviewData(reason, matchedLabelSeen),
+    rawText,
+  });
 }
 
 function matchDocumentKeyFromText(rawText: string): DocumentKey | null {
@@ -1474,7 +1890,7 @@ function matchDocumentKeyFromText(rawText: string): DocumentKey | null {
   if (/statement\s+of\s+overdue/i.test(rawText)) return 'overdue';
   if (/a\/c\s+statement|mudaraba|balance\s+b\/f/i.test(rawText)) return 'accountStatement';
   if (/credit\s+information\s+bureau|cib\s+subject\s+code|date\s+of\s+inquiry/i.test(rawText)) return 'cibReport';
-  if (/cost\s+of\s+fund|realization\s+over\s+cost/i.test(rawText)) return 'costOfFund';
+  if (/cost\s+of\s+fund|realization\s+over\s+cost|surpluse?\s*\/?\s*deficit(?:\s+of\s+realization)?\s+over\s+cost\s+of\s+fund/i.test(rawText)) return 'costOfFund';
   if (/exit\s+with\s+waiver|justification\s+of\s+the\s+proposed\s+facility|special\s+asset\s+management/i.test(rawText)) {
     return 'branchProposal';
   }

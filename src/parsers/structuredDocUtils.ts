@@ -19,6 +19,8 @@ export interface ExcelSheetContent {
   rows: string[][];
   /** Raw typed values (numbers preserved as exact floats, dates formatted DD/MM/YYYY, strings trimmed) */
   typedRows: Array<Array<string | number | null>>;
+  /** Parallel grid marking cells containing an Excel formula without a valid cached numeric result */
+  uncachedFormulaGrid?: boolean[][];
 }
 
 export interface ExtractedExcelContent {
@@ -336,6 +338,9 @@ export async function extractExcelContent(file: File): Promise<ExtractedExcelCon
     const typedRows: Array<Array<string | number | null>> = Array.from({ length: rowCount }, () =>
       Array(colCount).fill(null)
     );
+    const uncachedFormulaGrid: boolean[][] = Array.from({ length: rowCount }, () =>
+      Array(colCount).fill(false)
+    );
 
     for (let r = range.s.r; r <= range.e.r; r++) {
       for (let c = range.s.c; c <= range.e.c; c++) {
@@ -346,6 +351,10 @@ export async function extractExcelContent(file: File): Promise<ExtractedExcelCon
         const ri = r - range.s.r;
         const ci = c - range.s.c;
 
+        if (cell.f && (cell.v === undefined || cell.v === null || cell.t === 'e')) {
+          uncachedFormulaGrid[ri][ci] = true;
+        }
+
         if (cell.v instanceof Date && !Number.isNaN(cell.v.getTime())) {
           const rawW = cell.w?.trim() ?? '';
           const hasFourDigitYear = /\d{4}/.test(rawW);
@@ -354,7 +363,8 @@ export async function extractExcelContent(file: File): Promise<ExtractedExcelCon
           typedRows[ri][ci] = formatted;
         } else if (cell.t === 'n' && typeof cell.v === 'number') {
           // Check if numeric date serial using SheetJS built-in SSF date detector
-          const isDateFmt = typeof cell.z === 'string' && XLSX.SSF.is_date(cell.z);
+          const ssf = XLSX.SSF ?? (XLSX as unknown as { default?: typeof XLSX }).default?.SSF;
+          const isDateFmt = typeof cell.z === 'string' && Boolean(ssf?.is_date?.(cell.z));
           if (isDateFmt && cell.w && !/^#+$/.test(cell.w.trim())) {
             rows[ri][ci] = cell.w.trim();
             typedRows[ri][ci] = cell.w.trim();
@@ -367,6 +377,9 @@ export async function extractExcelContent(file: File): Promise<ExtractedExcelCon
           const bStr = cell.v ? 'TRUE' : 'FALSE';
           rows[ri][ci] = bStr;
           typedRows[ri][ci] = bStr;
+        } else if (cell.t === 'e') {
+          rows[ri][ci] = '';
+          typedRows[ri][ci] = null;
         } else {
           const s = cleanText(cell.w ?? (cell.v !== undefined && cell.v !== null ? String(cell.v) : ''));
           rows[ri][ci] = s;
@@ -375,17 +388,24 @@ export async function extractExcelContent(file: File): Promise<ExtractedExcelCon
       }
     }
 
-    // Drop completely empty trailing rows while preserving header/table alignment
+    // Drop completely empty rows while preserving header/table alignment
     const nonEmptyRows: string[][] = [];
     const nonEmptyTyped: Array<Array<string | number | null>> = [];
+    const nonEmptyUncached: boolean[][] = [];
     for (let i = 0; i < rows.length; i++) {
-      if (rows[i].some((v) => v !== '')) {
+      if (rows[i].some((v) => v !== '') || uncachedFormulaGrid[i].some(Boolean)) {
         nonEmptyRows.push(rows[i]);
         nonEmptyTyped.push(typedRows[i]);
+        nonEmptyUncached.push(uncachedFormulaGrid[i]);
       }
     }
 
-    sheets.push({ name: sheetName, rows: nonEmptyRows, typedRows: nonEmptyTyped });
+    sheets.push({
+      name: sheetName,
+      rows: nonEmptyRows,
+      typedRows: nonEmptyTyped,
+      uncachedFormulaGrid: nonEmptyUncached,
+    });
 
     blockLines.push(`[SHEET: ${sheetName}]`);
     for (const r of nonEmptyRows) {

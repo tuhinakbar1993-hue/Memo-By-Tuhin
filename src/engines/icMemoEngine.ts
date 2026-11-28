@@ -41,7 +41,7 @@ export const IC_PLACEHOLDER_SPECS: PlaceholderSpec[] = [
   { code: '#25#', label: 'NET Outstanding (Million BDT)', source: 'Outstanding (Grand Total -> NET Out)' },
   { code: '#27#', label: 'Settlement Amount (Million BDT)', source: 'Manual Inputs' },
   { code: '#28#', label: 'Settlement Period / Deadline', source: 'Manual Inputs' },
-  { code: '#31#', label: 'Cost of Fund Surplus/Deficit (Million BDT)', source: 'Cost of Fund (Excel)' },
+  { code: '#31#', label: 'Cost of Fund Surplus/Deficit (Million BDT)', source: 'Cost of Fund (Surpluse/Deficit over Cost of Fund)' },
   { code: '#32#', label: 'Breakup Total (#7# + #8# + #31#)', source: 'Calculated' },
   { code: '#33#', label: 'Security Value MV', source: 'Branch Proposal (Remarks -> MV)' },
   { code: '#34#', label: 'Security Value FSV', source: 'Branch Proposal (Remarks -> FSV)' },
@@ -206,8 +206,13 @@ export function resolveICMemo(
       bp?.section4CibDate?.trim() ||
       '',
 
-    // 5.7 Cost of Fund (Surpluse/Deficit of realization over cost of fund -> Million BDT)
-    '#31#': cof ? bdtToMillionStr(cof.surplusDeficitBDT) : '',
+    // 5.7 Cost of Fund (Surpluse/Deficit over Cost of Fund -> Million BDT, preserves negative sign)
+    '#31#':
+      cof?.unroundedMillion !== undefined && cof?.unroundedMillion !== null
+        ? formatMillionNumber(cof.unroundedMillion)
+        : cof
+          ? bdtToMillionStr(cof.surplusDeficitBDT)
+          : '',
 
     // 5.8 Branch Proposal (already in Million BDT — formatted to 3 decimal places when numeric)
     '#6#': formatMillionString(bp?.limitOriginal) || formatMillionString(bp?.sec2Limit) || '',
@@ -257,13 +262,24 @@ export function resolveICMemo(
     }
   }
 
-  // 5.9 Calculated fields
+  // 5.9 Calculated fields (use unrounded #31# extracted value for all dependent calculations)
+  const unrounded31FromCof =
+    cof?.unroundedMillion !== undefined && cof?.unroundedMillion !== null
+      ? cof.unroundedMillion
+      : cof?.surplusDeficitBDT !== null && cof?.surplusDeficitBDT !== undefined
+        ? cof.surplusDeficitBDT / 1_000_000
+        : null;
   const n7 = parseIndianNumber(resolved['#7#']);
   const n8 = parseIndianNumber(resolved['#8#']);
   const n10 = parseIndianNumber(resolved['#10#']);
   const n11 = parseIndianNumber(resolved['#11#']);
   const n12 = parseIndianNumber(resolved['#12#']);
-  const n31 = parseIndianNumber(resolved['#31#']);
+  const n31 =
+    overrides['#31#'] !== undefined
+      ? parseIndianNumber(overrides['#31#'])
+      : unrounded31FromCof !== null
+        ? unrounded31FromCof
+        : parseIndianNumber(resolved['#31#']);
 
   resolved['#32#'] =
     n7 !== null && n8 !== null && n31 !== null ? formatMillionNumber(n7 + n8 + n31) : '';
@@ -296,7 +312,9 @@ export function resolveICMemo(
         reason:
           spec.code === '#51#'
             ? 'Not generated yet (click "Scrutinize and Fill Up Through AI" in IC Memo or enter manually).'
-            : `Missing or unreadable from ${spec.source}.`,
+            : spec.code === '#31#' && cof?.needsManualReview && cof.reviewReason
+              ? cof.reviewReason
+              : `Missing or unreadable from ${spec.source}.`,
       });
     }
   }

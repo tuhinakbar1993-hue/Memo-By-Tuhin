@@ -860,6 +860,12 @@ export default function App() {
       } else if (key === 'costOfFund') {
         const res = await parseCostOfFundFile(file, onStage);
         setExtractedDocsSync((prev) => ({ ...prev, costOfFund: res.data }));
+        setOverridesSync((prev) => {
+          if (prev['#31#'] === undefined) return prev;
+          const next = { ...prev };
+          delete next['#31#'];
+          return next;
+        });
       }
 
       setDocMetasSync((prev) => ({

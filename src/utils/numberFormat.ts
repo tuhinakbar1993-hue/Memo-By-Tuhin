@@ -9,14 +9,12 @@ export function parseIndianNumber(raw: string | number | null | undefined): numb
   }
 
   let s = String(raw).trim();
-  if (!s) return null;
+  if (!s || s.startsWith('=')) return null;
 
-  const isNegativeParen = s.startsWith('(') && s.endsWith(')');
-  if (isNegativeParen) {
-    s = s.slice(1, -1).trim();
-  }
+  // Normalize Unicode minus/dash characters to ASCII hyphen-minus
+  s = s.replace(/[\u2212\u2013\u2014]/g, '-');
 
-  // Strip currency markers, trailing /-, commas, and spaces
+  // Strip currency markers, trailing /-, commas, and whitespace first so "(49,730.27)" with "Tk." still parses
   s = s
     .replace(/BDT|Tk\.?|TAKA/gi, '')
     .replace(/\/-/g, '')
@@ -28,50 +26,67 @@ export function parseIndianNumber(raw: string | number | null | undefined): numb
     return null;
   }
 
+  let isNegative = false;
+  if (s.startsWith('-(') && s.endsWith(')')) {
+    isNegative = true;
+    s = s.slice(2, -1).trim();
+  } else if (s.startsWith('(') && s.endsWith(')')) {
+    isNegative = true;
+    s = s.slice(1, -1).trim();
+  } else if (s.endsWith('-') && !s.startsWith('-')) {
+    isNegative = true;
+    s = s.slice(0, -1).trim();
+  }
+
+  if (!s || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(s)) {
+    return null;
+  }
+
   const num = Number(s);
   if (!Number.isFinite(num)) return null;
-  return isNegativeParen ? -num : num;
+  const signed = isNegative ? -Math.abs(num) : num;
+  return Object.is(signed, -0) ? 0 : signed;
 }
 
 /**
- * Converts a BDT amount to Million BDT rounded strictly to 3 decimal places.
+ * Converts a BDT amount to Million BDT rounded strictly to 3 decimal places,
+ * preserving negative signs with symmetric half-away-from-zero rounding.
  */
 export function bdtToMillionStr(bdtAmount: number | null | undefined): string {
   if (bdtAmount === null || bdtAmount === undefined || !Number.isFinite(bdtAmount)) {
     return '';
   }
-  const millions = bdtAmount / 1_000_000;
-  // Standard half-away-from-zero rounding to 3 decimals
-  const rounded = Math.round((millions + Number.EPSILON) * 1000) / 1000;
-  const normalized = Object.is(rounded, -0) ? 0 : rounded;
-  return normalized.toFixed(3);
+  return formatMillionNumber(bdtAmount / 1_000_000);
 }
 
 /**
- * Formats a numeric Million BDT value to 3 decimal places.
+ * Formats a numeric Million BDT value to 3 decimal places with symmetric rounding.
  */
 export function formatMillionNumber(val: number | null | undefined): string {
   if (val === null || val === undefined || !Number.isFinite(val)) return '';
-  const rounded = Math.round((val + Number.EPSILON) * 1000) / 1000;
+  const sign = val < 0 ? -1 : 1;
+  const rounded = sign * (Math.round((Math.abs(val) + Number.EPSILON) * 1000) / 1000);
   const normalized = Object.is(rounded, -0) ? 0 : rounded;
   return normalized.toFixed(3);
 }
 
 /**
- * Formats a clean numeric Million BDT string (e.g. "0.50", "0.50 Million") to 3 decimal places,
- * while preserving non-numeric labels (e.g. "N/A", "Nil", "-") untouched.
+ * Formats a clean numeric Million BDT string (e.g. "0.50", "-0.05", "(0.05)", "0.50 Million")
+ * to 3 decimal places, while preserving non-numeric labels (e.g. "N/A", "Nil", "-") untouched.
  */
 export function formatMillionString(raw: string | null | undefined): string {
   const s = (raw ?? '').trim();
   if (!s) return '';
 
-  const numOnly = s.match(/^-?\d+(?:,\d+)*(?:\.\d+)?$/);
+  const numOnly = s.match(/^(?:[-+\u2212\u2013]?\d+(?:,\d+)*(?:\.\d+)?|\(\d+(?:,\d+)*(?:\.\d+)?\))$/);
   if (numOnly) {
     const parsed = parseIndianNumber(s);
     if (parsed !== null) return formatMillionNumber(parsed);
   }
 
-  const numWithSuffix = s.match(/^(-?\d+(?:,\d+)*(?:\.\d+)?)(\s*(?:million|mn|m)\.?)$/i);
+  const numWithSuffix = s.match(
+    /^([-+\u2212\u2013]?\d+(?:,\d+)*(?:\.\d+)?|\(\d+(?:,\d+)*(?:\.\d+)?\))(\s*(?:million|mn|m)\.?)$/i
+  );
   if (numWithSuffix) {
     const parsed = parseIndianNumber(numWithSuffix[1]);
     if (parsed !== null) return `${formatMillionNumber(parsed)}${numWithSuffix[2]}`;

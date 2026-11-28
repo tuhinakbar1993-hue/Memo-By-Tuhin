@@ -60,6 +60,7 @@ const DOC_ORDER: DocumentKey[] = [
 
 export const ManualInputsTab: React.FC<ManualInputsTabProps> = ({
   docMetas,
+  extractedDocs,
   manualInputs,
   overrides,
   resolvedMemo,
@@ -316,6 +317,17 @@ export const ManualInputsTab: React.FC<ManualInputsTabProps> = ({
                     {meta.error && (
                       <p className="text-xs text-red-600 mt-1 font-medium">{meta.error}</p>
                     )}
+
+                    {!meta.error &&
+                      key === 'costOfFund' &&
+                      meta.uploaded &&
+                      extractedDocs.costOfFund?.needsManualReview &&
+                      !resolvedMemo.placeholders['#31#'] && (
+                        <p className="text-xs text-amber-800 mt-1 font-medium">
+                          {extractedDocs.costOfFund.reviewReason ||
+                            'Flagged for manual review: #31# could not be confidently extracted.'}
+                        </p>
+                      )}
                   </div>
 
                   <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-md cursor-pointer transition-colors shrink-0 whitespace-nowrap">

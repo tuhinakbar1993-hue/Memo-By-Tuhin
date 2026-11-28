@@ -222,7 +222,12 @@ export interface CibReportData {
 }
 
 export interface CostOfFundData {
-  surplusDeficitBDT: number | null; // #31#
+  surplusDeficitBDT: number | null; // #31# (unrounded BDT equivalent)
+  unroundedMillion?: number | null; // Unrounded value in Million BDT for dependent formulas
+  matchedLabel?: string; // Exact label matched in Cost of Fund
+  unitDetected?: 'BDT' | 'Million BDT'; // Source unit detected
+  needsManualReview?: boolean; // True when value could not be confidently extracted
+  reviewReason?: string; // Reason surfaced in Validation Panel when flagged
 }
 
 export interface ManualInputsData {
