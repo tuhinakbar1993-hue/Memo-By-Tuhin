@@ -77,21 +77,53 @@ function parseLineSpacingTwips(el: Element): number | undefined {
     }
   }
   const cls = typeof el.className === 'string' ? el.className : '';
-  if (/\bleading-relaxed\b/.test(cls)) return 260;
+  if (/\bleading-relaxed\b/.test(cls)) return 255;
   if (/\bleading-snug\b/.test(cls)) return 230;
   if (/\bleading-tight\b/.test(cls)) return 215;
   return undefined;
 }
 
 function parseIndentLeftTwips(el: Element): number | undefined {
-  const inlinePad = (el as HTMLElement).style?.paddingLeft?.trim() || (el as HTMLElement).style?.marginLeft?.trim();
+  const inlinePad =
+    (el as HTMLElement).style?.paddingLeft?.trim() || (el as HTMLElement).style?.marginLeft?.trim();
   if (inlinePad) {
     const px = parseFloat(inlinePad);
     if (Number.isFinite(px) && px > 0) return Math.round(px * 15);
   }
   const cls = typeof el.className === 'string' ? el.className : '';
   const m = cls.match(/\bpl-(\d+(?:\.\d+)?)\b/);
-  if (m) return Math.round(parseFloat(m[1]) * 60);
+  if (m) return Math.round(parseFloat(m[1]) * 45);
+  return undefined;
+}
+
+function parseVerticalSpacingTwips(el: Element): { before?: number; after?: number } {
+  const cls = typeof el.className === 'string' ? el.className : '';
+  const st = (el as HTMLElement).style;
+  let before: number | undefined;
+  let after: number | undefined;
+
+  const mb = cls.match(/\bmb-(\d+(?:\.\d+)?)\b/);
+  if (mb) after = Math.round(parseFloat(mb[1]) * 60);
+  const mt = cls.match(/\b(?:mt|pt)-(\d+(?:\.\d+)?)\b/);
+  if (mt) before = Math.round(parseFloat(mt[1]) * 45);
+  const pb = cls.match(/\bpb-(\d+(?:\.\d+)?)\b/);
+  if (pb && after === undefined) after = Math.round(parseFloat(pb[1]) * 45);
+
+  if (st?.marginBottom) {
+    const px = parseFloat(st.marginBottom);
+    if (Number.isFinite(px) && px >= 0) after = Math.round(px * 15);
+  }
+  if (st?.marginTop) {
+    const px = parseFloat(st.marginTop);
+    if (Number.isFinite(px) && px >= 0) before = Math.round(px * 15);
+  }
+  return { before, after };
+}
+
+function parseSpaceYTwips(el: Element): number | undefined {
+  const cls = typeof el.className === 'string' ? el.className : '';
+  const m = cls.match(/\bspace-y-(\d+(?:\.\d+)?)\b/);
+  if (m) return Math.round(parseFloat(m[1]) * 36);
   return undefined;
 }
 
@@ -220,6 +252,9 @@ function buildParagraphsFromContainer(
   const align = parseAlignment(el) ?? defaults.align ?? AlignmentType.LEFT;
   const line = parseLineSpacingTwips(el) ?? defaults.line ?? 230;
   const indentLeft = parseIndentLeftTwips(el) ?? defaults.indentLeft;
+  const vSpacing = parseVerticalSpacingTwips(el);
+  const before = vSpacing.before ?? defaults.before ?? 12;
+  const after = vSpacing.after ?? defaults.after ?? 12;
   const preserveNewlines = /\bwhitespace-pre/.test(cls);
 
   if (!elementHasBlockChildren(el)) {
@@ -228,8 +263,8 @@ function buildParagraphsFromContainer(
     return [
       p(runs, {
         align,
-        before: defaults.before ?? 12,
-        after: defaults.after ?? 12,
+        before,
+        after,
         line,
         indentLeft,
       }),
@@ -237,16 +272,16 @@ function buildParagraphsFromContainer(
   }
 
   const out: Paragraph[] = [];
+  const spaceYGap = parseSpaceYTwips(el);
   let inlineBuffer: TextRun[] = [];
 
   const flushInline = () => {
-    const hasMeaningful = inlineBuffer.some((r) => r !== undefined);
-    if (hasMeaningful && inlineBuffer.length > 0) {
+    if (inlineBuffer.length > 0) {
       out.push(
         p(inlineBuffer, {
           align,
-          before: defaults.before ?? 10,
-          after: defaults.after ?? 10,
+          before: spaceYGap ?? defaults.before ?? 10,
+          after: spaceYGap ?? defaults.after ?? 10,
           line,
           indentLeft,
         })
@@ -271,14 +306,16 @@ function buildParagraphsFromContainer(
     if (tag === 'UL' || tag === 'OL') {
       flushInline();
       const childIndent = parseIndentLeftTwips(childEl) ?? indentLeft ?? 240;
+      const listLine = parseLineSpacingTwips(childEl) ?? line;
+      const listSpaceY = parseSpaceYTwips(childEl) ?? 16;
       for (const li of Array.from(childEl.children)) {
         if (li.tagName.toUpperCase() === 'LI') {
           out.push(
             ...buildParagraphsFromContainer(li, ctx, {
               align: parseAlignment(childEl) ?? align,
-              before: 18,
-              after: 18,
-              line: parseLineSpacingTwips(childEl) ?? line,
+              before: listSpaceY,
+              after: listSpaceY,
+              line: listLine,
               indentLeft: childIndent,
             })
           );
@@ -292,8 +329,8 @@ function buildParagraphsFromContainer(
       out.push(
         ...buildParagraphsFromContainer(childEl, ctx, {
           align,
-          before: defaults.before ?? 10,
-          after: defaults.after ?? 10,
+          before: spaceYGap ?? defaults.before ?? 10,
+          after: spaceYGap ?? defaults.after ?? 10,
           line,
           indentLeft,
         })
@@ -573,17 +610,18 @@ function convertSigGridToDocx(el: Element): Table {
         after: 10,
         line: 220,
       });
-      if (paras.length > 0) {
-        // Vertical signature gap before each signer row
-        const firstRun = extractInlineRuns(card.firstElementChild || card, ctx, true);
-        if (firstRun.length > 0 && card.firstElementChild) {
-          // Retain clean spacing above each signer block
-          paras[0] = p(extractInlineRuns(card.firstElementChild, mergeStyleCtx(card.firstElementChild, ctx), true), {
-            before: i === 0 ? 120 : 180,
-            after: 6,
-            line: 220,
-            align: parseAlignment(card.firstElementChild) ?? parseAlignment(card) ?? AlignmentType.LEFT,
-          });
+      if (paras.length > 0 && card.firstElementChild) {
+        const firstRun = extractInlineRuns(card.firstElementChild, ctx, true);
+        if (firstRun.length > 0) {
+          paras[0] = p(
+            extractInlineRuns(card.firstElementChild, mergeStyleCtx(card.firstElementChild, ctx), true),
+            {
+              before: i === 0 ? 120 : 180,
+              after: 6,
+              line: 220,
+              align: parseAlignment(card.firstElementChild) ?? parseAlignment(card) ?? AlignmentType.LEFT,
+            }
+          );
         }
       }
       return cell(paras.length > 0 ? paras : [p([])], {
@@ -611,7 +649,7 @@ function convertSigGridToDocx(el: Element): Table {
 }
 
 /**
- * Generates an editable .docx Blob directly from the latest edited IC Memo Preview DOM HTML
+ * Generates an editable .docx Blob directly from the latest IC Memo Preview DOM HTML
  * so every edit to text, tables, formatting, and layout in IC Memo Preview matches the downloaded output.
  */
 export async function generateDocxFromPreviewHtml(previewHtml: string): Promise<Blob> {
@@ -639,18 +677,60 @@ export async function generateDocxFromPreviewHtml(previewHtml: string): Promise<
   const bodyChildren: Array<Paragraph | Table> = [];
   let pendingPageBreak = false;
 
+  const pushParagraphWithBreak = (
+    runs: TextRun[],
+    opts: {
+      align?: (typeof AlignmentType)[keyof typeof AlignmentType];
+      before?: number;
+      after?: number;
+      indentLeft?: number;
+      line?: number;
+    }
+  ) => {
+    const pb = pendingPageBreak;
+    pendingPageBreak = false;
+    bodyChildren.push(
+      p(runs, {
+        ...opts,
+        before: pb ? 0 : opts.before,
+        pageBreakBefore: pb || undefined,
+      })
+    );
+  };
+
   const pushBlock = (block: Paragraph | Table) => {
     if (pendingPageBreak) {
-      if (block instanceof Paragraph) {
-        // Attach pageBreakBefore to the paragraph by rebuilding with pageBreakBefore is not needed if we push a minimal break
-        // unless it's clean to insert an empty page-break paragraph:
-        bodyChildren.push(new Paragraph({ pageBreakBefore: true, spacing: { before: 0, after: 0 }, children: [] }));
-      } else {
-        bodyChildren.push(new Paragraph({ pageBreakBefore: true, spacing: { before: 0, after: 0 }, children: [] }));
-      }
       pendingPageBreak = false;
+      bodyChildren.push(
+        new Paragraph({
+          pageBreakBefore: true,
+          spacing: { before: 0, after: 0, line: 20 },
+          children: [],
+        })
+      );
     }
     bodyChildren.push(block);
+  };
+
+  const pushBuiltParagraphs = (el: Element, ctx: InlineStyleCtx, defaults: { before?: number; after?: number; align?: (typeof AlignmentType)[keyof typeof AlignmentType]; indentLeft?: number; line?: number }) => {
+    if (pendingPageBreak && !elementHasBlockChildren(el)) {
+      const cls = typeof el.className === 'string' ? el.className : '';
+      const merged = mergeStyleCtx(el, ctx);
+      const runs = extractInlineRuns(el, merged, /\bwhitespace-pre/.test(cls));
+      if (runs.length > 0) {
+        pushParagraphWithBreak(runs, {
+          align: parseAlignment(el) ?? defaults.align ?? AlignmentType.LEFT,
+          line: parseLineSpacingTwips(el) ?? defaults.line ?? 230,
+          indentLeft: parseIndentLeftTwips(el) ?? defaults.indentLeft,
+          after: defaults.after ?? 18,
+        });
+        return;
+      }
+    }
+    const paras = buildParagraphsFromContainer(el, ctx, defaults);
+    for (const para of paras) {
+      pushBlock(para);
+    }
   };
 
   const walkNode = (el: Element, ctx: InlineStyleCtx) => {
@@ -681,20 +761,18 @@ export async function generateDocxFromPreviewHtml(previewHtml: string): Promise<
     }
 
     if (tag === 'UL' || tag === 'OL') {
-      const indentLeft = parseIndentLeftTwips(el) ?? 240;
+      const indentLeft = parseIndentLeftTwips(el) ?? 360;
       const align = parseAlignment(el) ?? AlignmentType.LEFT;
       const line = parseLineSpacingTwips(el) ?? 230;
       for (const li of Array.from(el.children)) {
         if (li.tagName.toUpperCase() === 'LI') {
-          for (const para of buildParagraphsFromContainer(li, nextCtx, {
+          pushBuiltParagraphs(li, nextCtx, {
             align,
-            before: 16,
-            after: 16,
+            before: 12,
+            after: 12,
             line,
             indentLeft,
-          })) {
-            pushBlock(para);
-          }
+          });
         }
       }
       return;
@@ -710,12 +788,10 @@ export async function generateDocxFromPreviewHtml(previewHtml: string): Promise<
       tag === 'H6' ||
       (tag === 'DIV' && !elementHasBlockChildren(el))
     ) {
-      for (const para of buildParagraphsFromContainer(el, nextCtx, {
+      pushBuiltParagraphs(el, nextCtx, {
         before: 18,
         after: 18,
-      })) {
-        pushBlock(para);
-      }
+      });
       return;
     }
 
@@ -723,7 +799,11 @@ export async function generateDocxFromPreviewHtml(previewHtml: string): Promise<
     let inlineAcc: TextRun[] = [];
     const flushInlineAcc = () => {
       if (inlineAcc.length > 0) {
-        pushBlock(p(inlineAcc, { align: parseAlignment(el) ?? AlignmentType.LEFT, before: 14, after: 14 }));
+        pushParagraphWithBreak(inlineAcc, {
+          align: parseAlignment(el) ?? AlignmentType.LEFT,
+          before: 14,
+          after: 14,
+        });
         inlineAcc = [];
       }
     };

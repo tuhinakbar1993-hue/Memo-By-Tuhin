@@ -375,9 +375,15 @@ export async function buildBankHeaderAndFooter(
   return { header, footer };
 }
 
-export async function generateICMemoDocxBlob(memo: ResolvedICMemo): Promise<Blob> {
+export async function generateICMemoDocxBlob(
+  memo: ResolvedICMemo,
+  options: { extraPreviewSections?: Array<{ heading: string; content: string }> } = {}
+): Promise<Blob> {
   const { header, footer } = await buildBankHeaderAndFooter('Exit under BRPD 1\nCircular Letter No. 23');
-  const body = buildICMemoCoreBlocks(memo, { includeClosingBlock: true });
+  const body = buildICMemoCoreBlocks(memo, {
+    includeClosingBlock: true,
+    extraPreviewSections: options.extraPreviewSections,
+  });
 
   const doc = new Document({
     sections: [
@@ -418,6 +424,7 @@ export function buildICMemoCoreBlocks(
     insertedAfterSec15?: Array<{ sectionNumber: number; heading: string; text: string }>;
     particularsSectionNumber?: number;
     termsSectionNumber?: number;
+    extraPreviewSections?: Array<{ heading: string; content: string }>;
   } = {}
 ): Array<Paragraph | Table> {
   const ph = memo.placeholders;
@@ -1940,18 +1947,7 @@ export function buildICMemoCoreBlocks(
     }
   }
 
-  // Optional legacy Client Prayer / ICCD note only if explicitly populated
-  if (memo.clientPrayer && memo.clientPrayer.trim()) {
-    body.push(
-      p(
-        [
-          txt('Contents of the Client’s Prayer: ', { bold: true, underline: true }),
-          txt(memo.clientPrayer.trim()),
-        ],
-        { before: 28, after: 15 }
-      )
-    );
-  }
+  // Optional ICCD note only if explicitly populated
   if (memo.sec14IccdRecommendation && memo.sec14IccdRecommendation.trim() && !/^n\/a$/i.test(memo.sec14IccdRecommendation.trim())) {
     body.push(
       p(
@@ -2099,6 +2095,20 @@ export function buildICMemoCoreBlocks(
       })
     )
   );
+
+  if (options.extraPreviewSections && options.extraPreviewSections.length > 0) {
+    for (const extra of options.extraPreviewSections) {
+      if (!extra.heading?.trim() && !extra.content?.trim()) continue;
+      if (extra.heading?.trim()) {
+        body.push(p([txt(extra.heading.trim(), { bold: true, underline: true })], { before: 30, after: 10 }));
+      }
+      if (extra.content?.trim()) {
+        for (const line of extra.content.split('\n').filter((l) => l.trim())) {
+          body.push(p([txt(line.trim())], { indentLeft: 180, before: 8, after: 10 }));
+        }
+      }
+    }
+  }
 
   if (options.includeClosingBlock !== false) {
     // Closing box and 2x2 Signatories matching IC Memo default.pdf Page 4

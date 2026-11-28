@@ -74,7 +74,6 @@ type ScrutinySectionKey =
   | 'sec9HoSanctions'
   | 'sec10ClientParticulars'
   | 'sec11Financials'
-  | 'clientPrayer'
   | 'branchVisit'
   | 'sec13BranchRecommendation'
   | 'sec14IccdRecommendation'
@@ -559,22 +558,6 @@ Extract:
         },
       };
 
-    case 'clientPrayer':
-      return {
-        prompt: `Scrutinize the uploaded Branch Proposal thoroughly for any details of the customer's written application / prayer ("Contents of the Client's Prayer", client's request letter/application, subject clause, requested waiver amount, offered settlement amount & down payment, proposed repayment period/timeline, stated business distress/reasons for default, and commitment for full and final exit).
-Write clean, concise, official banking prose for IC Memo Section "12. Contents of the Client's Prayer:" strictly grounded in the Branch Proposal and verified memo figures below.
-CRITICAL CLEAN-TEXT RULES: Output ONLY formal third-person banking memorandum prose describing the client's prayer/request in "text" (1-2 concise formal paragraphs). Do NOT include "Based on the uploaded document", conversational framing, AI notes, or markdown asterisks.
-If the Branch Proposal contains insufficient information about the client's application/prayer, keep ONLY verified facts (or "" if none) in "text" and explain what is missing strictly inside "insufficientReason".`,
-        schema: {
-          type: Type.OBJECT,
-          properties: {
-            text: strField("Clean official banking prose summarizing Contents of the Client's Prayer, or '' if unavailable."),
-            insufficientReason: strField('Empty string "" if supported; otherwise brief UI note listing missing client prayer details.'),
-          },
-          required: ['text', 'insufficientReason'],
-        },
-      };
-
     case 'branchVisit':
       return {
         prompt: `Scrutinize all relevant sections of the uploaded Branch Proposal (Section 12 "Branch Visit Report", Section 10 Client Particulars, office/factory addresses, last visit date, stock position, fixed assets, business net worth, Section 7 security details, and branch recommendations) to write Section "12. Branch Visit Report:" for the Head Office IC Memo.
@@ -660,7 +643,6 @@ const VALID_SCRUTINY_SECTIONS = new Set<ScrutinySectionKey>([
   'sec9HoSanctions',
   'sec10ClientParticulars',
   'sec11Financials',
-  'clientPrayer',
   'branchVisit',
   'sec13BranchRecommendation',
   'sec14IccdRecommendation',
@@ -774,7 +756,6 @@ function resolveBranchProposalSource(
 const SYNTHESIS_CONTEXT_SECTIONS = new Set<ScrutinySectionKey>([
   'justification',
   'sec8SourceOfRepayment',
-  'clientPrayer',
   'sec13BranchRecommendation',
 ]);
 
@@ -831,7 +812,6 @@ const NARRATIVE_SECTION_KEYS = new Set<ScrutinySectionKey>([
   'justification',
   'sec1NatureOfBusiness',
   'sec8SourceOfRepayment',
-  'clientPrayer',
   'branchVisit',
   'sec13BranchRecommendation',
   'sec14IccdRecommendation',
@@ -1466,8 +1446,6 @@ async function startServer() {
           samdContext.justificationLines = String(result.text);
         } else if (section === 'sec8SourceOfRepayment' && result.text) {
           samdContext.sourceOfRepayment = String(result.text);
-        } else if (section === 'clientPrayer' && result.text) {
-          samdContext.clientPrayer = String(result.text);
         } else if (section === 'branchVisit' && result.text) {
           samdContext.branchVisitReport = String(result.text);
         } else if (section === 'sec13BranchRecommendation' && result.text) {
@@ -1518,7 +1496,7 @@ async function startServer() {
       // Step 2: Partition uncached sections into 4 balanced streaming groups (+ concurrent SAMD)
       // Halves multimodal image upload pressure & prevents RPM/TPM burst 429s while streaming every section live.
       const PARALLEL_GROUPS: ScrutinySectionKey[][] = [
-        ['justification', 'sec1NatureOfBusiness', 'clientPrayer', 'sec8SourceOfRepayment'],
+        ['justification', 'sec1NatureOfBusiness', 'sec8SourceOfRepayment'],
         ['branchVisit', 'sec13BranchRecommendation', 'sec14IccdRecommendation'],
         ['sec2LiabilityOurBank', 'sec3LiabilityOtherUnits', 'sec4CibStatus', 'sec5LegalAction', 'sec6AuditCompliance'],
         ['sec7Security', 'sec9HoSanctions', 'sec10ClientParticulars', 'sec11Financials'],
@@ -2065,11 +2043,10 @@ ${promptBlocks.join('\n\n')}`;
               justification: strField('Justification of Proposed Facility (#51#), exact points preserved or ""'),
               sec1NatureOfBusiness: strField('Section 1 Nature of Business (#54#), or ""'),
               sec8SourceOfRepayment: strField('Section 8 Source of Repayment, or ""'),
-              clientPrayer: strField('Section 12 Contents of the Clients Prayer, or ""'),
-              branchVisit: strField('Section 12 Branch Visit Report, or ""'),
-              sec13BranchRecommendation: strField('Section 13 Recommendation of the Branch, or ""'),
-              sec14IccdRecommendation: strField('Section 14 Recommendation of ICCD, or ""'),
-              samdObservation: strField('Section 15 Observation and Recommendation of SAMD, or ""'),
+              branchVisit: strField('Section 13 Branch Visit Report, or ""'),
+              sec13BranchRecommendation: strField('Section 12 Recommendation of the Branch, or ""'),
+              sec14IccdRecommendation: strField('Recommendation of ICCD, or ""'),
+              samdObservation: strField('Section 14 Observation and Recommendation of SAMD, or ""'),
               carriedMecIcRecommendation: strField('Recommendation of the IC (carried forward if present in uploaded MEC/Board Memo), or ""'),
               carriedBoardMecRecommendation: strField('Recommendation of the MEC (carried forward if present in uploaded Board Memo), or ""'),
             },
@@ -2077,7 +2054,6 @@ ${promptBlocks.join('\n\n')}`;
               'justification',
               'sec1NatureOfBusiness',
               'sec8SourceOfRepayment',
-              'clientPrayer',
               'branchVisit',
               'sec13BranchRecommendation',
               'sec14IccdRecommendation',
@@ -2289,7 +2265,7 @@ ${promptBlocks.join('\n\n')}`;
       const stageSpecificInstruction =
         targetDocType === 'mec'
           ? `TARGET STAGE: Prepare the MEC Memo from this uploaded completed IC Memo.
-1. Extract ALL client particulars, account numbers (#2#, #69#), branch (#3#), dates (#1#, #68#), facility figures (#4#, #5#, #6#, #7#, #8#, #10#, #11#, #12#, #25#, #27#, #28#, #31#, #32#, #33#, #34#, #35#, #36#, #42#, #44#, #45#, #47#, #55#, #56#, #58#, #59#, #60#, #62#, #64#, #65#), structured tables (Sections 2-11), and all narratives (Justification #51#, Prayer, Branch Visit, Branch Rec, ICCD Rec, SAMD Observation) faithfully without omitting or altering figures.`
+1. Extract ALL client particulars, account numbers (#2#, #69#), branch (#3#), dates (#1#, #68#), facility figures (#4#, #5#, #6#, #7#, #8#, #10#, #11#, #12#, #25#, #27#, #28#, #31#, #32#, #33#, #34#, #35#, #36#, #42#, #44#, #45#, #47#, #55#, #56#, #58#, #59#, #60#, #62#, #64#, #65#), structured tables (Sections 2-11), and all narratives (Justification #51#, Branch Visit, Branch Rec, ICCD Rec, SAMD Observation) faithfully without omitting or altering figures.`
           : targetDocType === 'board'
             ? `TARGET STAGE: Prepare the Board Memo from this uploaded completed MEC Memo.
 1. Extract ALL carried-forward client particulars, facility details, financial figures, tables (Sections 2-11), narratives (Sections 1, 8, 12-15), IC recommendation ("carriedMecIcRecommendation"), and any IC/MEC memo chronological orders & dates faithfully.`
@@ -2724,6 +2700,178 @@ ${JSON.stringify(context, null, 2)}`;
       }
       const status = error instanceof MissingApiKeyError ? 503 : 500;
       const message = formatGeminiError(error, 'Failed to generate section.');
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.post('/api/gemini/synchronize-preview', async (req, res) => {
+    try {
+      const auth = resolveAiClient();
+      if (!auth.ok) {
+        res.status(auth.status).json({ error: auth.error });
+        return;
+      }
+      const ai = auth.ai;
+
+      const body = (req.body ?? {}) as {
+        previewText?: string;
+        currentMemo?: Record<string, unknown>;
+        hasCustomTemplate?: boolean;
+        isCustomEdited?: boolean;
+        templateSlots?: Array<{
+          slotId: string;
+          part: string;
+          kind: string;
+          contextLabel: string;
+          currentText: string;
+        }>;
+      };
+
+      const previewText = typeof body.previewText === 'string' ? body.previewText.trim() : '';
+      if (!previewText) {
+        res.status(400).json({ error: 'Preview content is empty and cannot be synchronized.' });
+        return;
+      }
+
+      const templateSlots = Array.isArray(body.templateSlots) ? body.templateSlots.slice(0, 220) : [];
+      const hasCustomTemplate = Boolean(body.hasCustomTemplate && templateSlots.length > 0);
+
+      const syncSchema: Schema = {
+        type: Type.OBJECT,
+        properties: {
+          placeholderUpdates: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                code: strField('Placeholder code like #1#, #2#, #4#, #25#, #27#, #28#, #35#, #36#, #54#, #68#, etc.'),
+                value: strField('Exact value currently displayed in the IC Memo Preview.'),
+              },
+              required: ['code', 'value'],
+            },
+          },
+          narrativeUpdates: {
+            type: Type.OBJECT,
+            properties: {
+              justificationLines: strField('Points 1-3 shown under Justification of The Proposed Facility, or "" if absent/unchanged.'),
+              sourceOfRepayment: strField('Section 8 Source of Repayment text shown in preview, or "" if absent.'),
+              branchVisitReport: strField('Section 13 Branch Visit Report text shown in preview, or "" if absent.'),
+              sec13BranchRecommendation: strField('Section 12 Recommendation of The Branch text shown in preview, or "" if absent.'),
+              sec14IccdRecommendation: strField('Recommendation of ICCD text shown in preview, or "" if absent.'),
+              samdObservation: strField('Section 14 Observation and Recommendation of SAMD text shown in preview, or "" if absent.'),
+              sec2NonFundedNote: strField('Section 2 Non-Funded remarks text shown in preview, or "" if absent.'),
+              sec7OthersNote: strField('Section 7(c) Others note text shown in preview, or "" if absent.'),
+              previousBoardDecisions: strField('Previous Board Decision(s) text shown in preview, or "" if absent.'),
+            },
+            required: [
+              'justificationLines',
+              'sourceOfRepayment',
+              'branchVisitReport',
+              'sec13BranchRecommendation',
+              'sec14IccdRecommendation',
+              'samdObservation',
+              'sec2NonFundedNote',
+              'sec7OthersNote',
+              'previousBoardDecisions',
+            ],
+          },
+          templateBindings: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                slotId: strField('Exact slotId from templateSlots to populate.'),
+                value: strField('Exact corresponding value from the IC Memo Preview.'),
+                mode: strField('One of: replace_cell | append_after_colon | replace_paragraph'),
+              },
+              required: ['slotId', 'value', 'mode'],
+            },
+          },
+          extraPreviewSections: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                heading: strField('Custom or extra section heading visible in preview that is missing from standard output.'),
+                content: strField('Full body text of that extra section from preview.'),
+              },
+              required: ['heading', 'content'],
+            },
+          },
+          syncSummary: strField('Concise 1-sentence summary of fields and sections synchronized.'),
+        },
+        required: [
+          'placeholderUpdates',
+          'narrativeUpdates',
+          'templateBindings',
+          'extraPreviewSections',
+          'syncSummary',
+        ],
+      };
+
+      const systemInstruction =
+        'You are a precision banking document synchronization engine. Map every value displayed in the IC Memo Preview accurately onto canonical memo fields and Word template slots without omitting figures, changing meaning, or fabricating unstated data. Never create or populate "Contents of the Client\'s Prayer".';
+
+      const syncPrompt = `Reconcile and synchronize 100% of what is displayed in the IC Memo Preview screen into the structured export payload.
+
+CURRENT RESOLVED MEMO STATE:
+${JSON.stringify(body.currentMemo ?? {}, null, 2)}
+
+LIVE IC MEMO PREVIEW DISPLAY TEXT:
+${previewText.slice(0, 60000)}
+
+${
+  hasCustomTemplate
+    ? `UPLOADED CUSTOM .DOCX TEMPLATE SLOTS (populate all matching blank/unpopulated/out-of-sync slots while keeping existing template labels intact):
+${JSON.stringify(templateSlots, null, 2)}`
+    : 'NO CUSTOM TEMPLATE ACTIVE (built-in official IC Memo layout will be exported).'
+}
+
+INSTRUCTIONS:
+1. placeholderUpdates: Check every displayed value in the IC Memo Preview against CURRENT RESOLVED MEMO STATE placeholders (#1#, #2#, #3#, #4#, #5#, #6#, #7#, #8#, #10#, #11#, #12#, #25#, #27#, #28#, #31#, #32#, #33#, #34#, #35#, #36#, #42#, #44#, #45#, #47#, #51#, #54#, #55#, #56#, #58#, #59#, #60#, #62#, #64#, #65#, #68#, #69#). Return entries ONLY for fields whose visible value in the Preview differs from currentMemo.placeholders OR is missing in currentMemo.placeholders (never emit unresolved token strings like "#4#").
+2. narrativeUpdates: Return the exact visible text from the IC Memo Preview for each narrative field that has non-empty content in the preview (especially when edited in preview or differing from currentMemo).
+3. templateBindings: ${
+        hasCustomTemplate
+          ? 'Map every value from LIVE IC MEMO PREVIEW onto its corresponding slotId in templateSlots using replace_cell for table_cell slots, append_after_colon for headings with ":", or replace_paragraph for blank target paragraphs below a heading. Never modify Key Points left/middle label columns or Table of Contents lines.'
+          : 'Return [].'
+      }
+4. extraPreviewSections: List any custom/extra sections added in the IC Memo Preview beyond the standard IC Memo sections (Sections 1-16, Key Points, Closing, Signatories) so nothing displayed in preview is omitted; otherwise return [].`;
+
+      const response = await executeWithModelFallback((model) =>
+        ai.models.generateContent({
+          model,
+          contents: syncPrompt,
+          config: {
+            ...buildModelConfig(model, { systemInstruction }),
+            responseMimeType: 'application/json',
+            responseSchema: syncSchema,
+          },
+        })
+      );
+
+      const rawText = (response.text ?? '{}').trim();
+      const parsed = JSON.parse(rawText) as Record<string, unknown>;
+      res.json({
+        placeholderUpdates: Array.isArray(parsed.placeholderUpdates) ? parsed.placeholderUpdates : [],
+        narrativeUpdates:
+          parsed.narrativeUpdates && typeof parsed.narrativeUpdates === 'object'
+            ? parsed.narrativeUpdates
+            : {},
+        templateBindings: Array.isArray(parsed.templateBindings) ? parsed.templateBindings : [],
+        extraPreviewSections: Array.isArray(parsed.extraPreviewSections)
+          ? parsed.extraPreviewSections
+          : [],
+        syncSummary:
+          typeof parsed.syncSummary === 'string'
+            ? parsed.syncSummary
+            : 'Preview contents synchronized with output fields.',
+      });
+    } catch (error) {
+      if (!(error instanceof MissingApiKeyError)) {
+        console.error('Error synchronizing IC Memo preview:', error);
+      }
+      const status = error instanceof MissingApiKeyError ? 503 : 500;
+      const message = formatGeminiError(error, 'Failed to synchronize IC Memo preview with export document.');
       res.status(status).json({ error: message });
     }
   });

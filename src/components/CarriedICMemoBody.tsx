@@ -1098,14 +1098,6 @@ export const CarriedICMemoBody: React.FC<CarriedICMemoBodyProps> = ({
           <p className="font-bold underline">14. Observation and Recommendation of SAMD:</p>
           {memo.samdObservation && <div className="pl-4 whitespace-pre-line">{memo.samdObservation}</div>}
         </div>
-        {memo.clientPrayer && memo.clientPrayer.trim() && (
-          <div>
-            <p>
-              <span className="font-bold underline">Contents of the Client’s Prayer:</span>{' '}
-              <span className="whitespace-pre-line">{memo.clientPrayer.trim()}</span>
-            </p>
-          </div>
-        )}
         {memo.sec14IccdRecommendation &&
           memo.sec14IccdRecommendation.trim() &&
           !/^n\/a$/i.test(memo.sec14IccdRecommendation.trim()) && (

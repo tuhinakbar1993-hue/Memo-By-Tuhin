@@ -374,7 +374,6 @@ export function resolveICMemo(
     sourceOfRepayment:
       manual.sourceOfRepayment.trim() || (ai.sec8SourceOfRepayment ?? '').trim(),
     justificationLines: resolved['#51#'] || '',
-    clientPrayer: ai.clientPrayer !== null ? ai.clientPrayer.trim() : '',
     branchVisitReport: ai.branchVisit !== null ? ai.branchVisit.trim() : '',
     samdObservation: ai.samdObservation !== null ? ai.samdObservation.trim() : '',
     sec13BranchRecommendation:

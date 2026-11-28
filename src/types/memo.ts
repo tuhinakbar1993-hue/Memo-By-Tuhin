@@ -253,7 +253,6 @@ export type ScrutinySectionKey =
   | 'sec9HoSanctions'
   | 'sec10ClientParticulars'
   | 'sec11Financials'
-  | 'clientPrayer'
   | 'branchVisit'
   | 'sec13BranchRecommendation'
   | 'sec14IccdRecommendation'
@@ -356,7 +355,6 @@ export interface AiSectionsData {
   sec9HoSanctions: Section9AiData | null; // Section 9
   sec10ClientParticulars: Section10AiData | null; // Section 10
   sec11Financials: Section11AiData | null; // Section 11
-  clientPrayer: string | null; // 12. Contents of the Client's Prayer
   branchVisit: string | null; // 12. Branch Visit Report
   sec13BranchRecommendation: string | null; // Section 13
   sec14IccdRecommendation: string | null; // Section 14
@@ -385,7 +383,6 @@ export interface ResolvedICMemo {
   missingFields: MissingFieldItem[];
   sourceOfRepayment: string;
   justificationLines: string; // #51#
-  clientPrayer: string;
   branchVisitReport: string;
   samdObservation: string;
   sec13BranchRecommendation: string;
@@ -485,3 +482,45 @@ export interface StageSourceUploadState {
   extractedFieldCount: number;
   audit: StageSourceAuditResult | null;
 }
+
+export interface PreviewCaptureSnapshot {
+  isCustomEdited: boolean;
+  html: string;
+  visibleText: string;
+  badgeLabel: string;
+  previewSnippets: string[];
+  hadOpenInlineEditors: boolean;
+}
+
+export interface TemplateSlotDescriptor {
+  slotId: string;
+  part: 'document' | 'header' | 'footer';
+  kind: 'paragraph' | 'table_cell';
+  contextLabel: string;
+  currentText: string;
+}
+
+export interface AiTemplateBinding {
+  slotId: string;
+  value: string;
+  mode: 'replace_cell' | 'append_after_colon' | 'replace_paragraph';
+}
+
+export interface AiPreviewSyncResult {
+  placeholderUpdates: Array<{ code: string; value: string }>;
+  narrativeUpdates: {
+    justificationLines?: string;
+    sourceOfRepayment?: string;
+    branchVisitReport?: string;
+    sec13BranchRecommendation?: string;
+    sec14IccdRecommendation?: string;
+    samdObservation?: string;
+    sec2NonFundedNote?: string;
+    sec7OthersNote?: string;
+    previousBoardDecisions?: string;
+  };
+  templateBindings: AiTemplateBinding[];
+  extraPreviewSections: Array<{ heading: string; content: string }>;
+  syncSummary: string;
+}
+

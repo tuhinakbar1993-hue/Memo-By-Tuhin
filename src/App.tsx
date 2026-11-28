@@ -11,7 +11,11 @@ import {
   resolveStageMemo,
   STAGE_SECTIONS_BY_DOC,
 } from './engines/icMemoEngine';
-import { inspectDocxTemplate, verifyPopulatedDocxBlob } from './exporters/docxTemplateEngine';
+import {
+  extractTemplateSlotCatalog,
+  inspectDocxTemplate,
+  verifyPopulatedDocxBlob,
+} from './exporters/docxTemplateEngine';
 import { generatePdfFromDocxBlob, generateSynchronizedDocxBlob } from './exporters/pdfExporter';
 import {
   detectDocumentKeyFromFile,
@@ -27,6 +31,7 @@ import {
   warmBranchProposalSource,
 } from './parsers/documentParsers';
 import type {
+  AiPreviewSyncResult,
   AiSectionsData,
   AppliedSyncState,
   BatchScrutinyState,
@@ -39,6 +44,7 @@ import type {
   MemoDocType,
   MemoTabKey,
   MemoTemplateRecord,
+  PreviewCaptureSnapshot,
   ScrutinySectionKey,
   StageAiSectionsData,
   StageBatchScrutinyState,
@@ -242,7 +248,6 @@ const INITIAL_AI_SECTIONS: AiSectionsData = {
   sec9HoSanctions: null,
   sec10ClientParticulars: null,
   sec11Financials: null,
-  clientPrayer: null,
   branchVisit: null,
   sec13BranchRecommendation: null,
   sec14IccdRecommendation: null,
@@ -279,7 +284,6 @@ const ALL_SCRUTINY_SECTIONS: ScrutinySectionKey[] = [
   'sec9HoSanctions',
   'sec10ClientParticulars',
   'sec11Financials',
-  'clientPrayer',
   'branchVisit',
   'sec13BranchRecommendation',
   'sec14IccdRecommendation',
@@ -412,6 +416,7 @@ export default function App() {
   const caseDirtyRef = useRef(false);
   const persistTimerRef = useRef<number | null>(null);
   const flushPreviewHtmlRef = useRef<(() => string | null) | null>(null);
+  const captureLivePreviewRef = useRef<(() => PreviewCaptureSnapshot | null) | null>(null);
 
   const caseRef = useRef<{
     extractedDocs: ExtractedDocumentsState;
@@ -705,12 +710,23 @@ export default function App() {
         },
       };
 
+      const cleanAiSections = {
+        ...INITIAL_AI_SECTIONS,
+        ...(saved.aiSections || {}),
+      } as AiSectionsData & Record<string, unknown>;
+      delete cleanAiSections.clientPrayer;
+
+      const cleanManualEdited = {
+        ...(saved.manualEditedSections || {}),
+      } as Partial<Record<ScrutinySectionKey, boolean>> & Record<string, unknown>;
+      delete cleanManualEdited.clientPrayer;
+
       const hydrated = {
         extractedDocs: { ...INITIAL_EXTRACTED_DOCS, ...(saved.extractedDocs || {}) },
         manualInputs: { ...INITIAL_MANUAL_INPUTS, ...(saved.manualInputs || {}) },
-        aiSections: { ...INITIAL_AI_SECTIONS, ...(saved.aiSections || {}) },
+        aiSections: cleanAiSections,
         overrides: saved.overrides || {},
-        manualEditedSections: saved.manualEditedSections || {},
+        manualEditedSections: cleanManualEdited,
         stageInputs: { ...INITIAL_STAGE_INPUTS, ...(saved.stageInputs || {}) },
         stageAiSections: {
           mecIcRecommendation: saved.stageAiSections?.mecIcRecommendation ?? null,
@@ -1069,7 +1085,6 @@ export default function App() {
       return {
         placeholders: latestMemo.placeholders,
         sourceOfRepayment: latestMemo.sourceOfRepayment,
-        clientPrayer: latestMemo.clientPrayer,
         branchVisitReport: latestMemo.branchVisitReport,
         justificationLines: latestMemo.justificationLines,
         sec13BranchRecommendation: latestMemo.sec13BranchRecommendation,
@@ -1082,7 +1097,6 @@ export default function App() {
     return {
       placeholders: latestMemo.placeholders,
       sourceOfRepayment: latestMemo.sourceOfRepayment,
-      clientPrayer: latestMemo.clientPrayer,
       branchVisitReport: latestMemo.branchVisitReport,
       justificationLines: latestMemo.justificationLines,
       sec13BranchRecommendation: latestMemo.sec13BranchRecommendation,
@@ -1103,7 +1117,6 @@ export default function App() {
     section === 'justification' ||
     section === 'sec1NatureOfBusiness' ||
     section === 'sec8SourceOfRepayment' ||
-    section === 'clientPrayer' ||
     section === 'branchVisit' ||
     section === 'sec13BranchRecommendation' ||
     section === 'sec14IccdRecommendation' ||
@@ -1808,7 +1821,6 @@ export default function App() {
             justification?: string;
             sec1NatureOfBusiness?: string;
             sec8SourceOfRepayment?: string;
-            clientPrayer?: string;
             branchVisit?: string;
             sec13BranchRecommendation?: string;
             sec14IccdRecommendation?: string;
@@ -2047,10 +2059,6 @@ export default function App() {
             !edited.sec8SourceOfRepayment && nar.sec8SourceOfRepayment?.trim()
               ? nar.sec8SourceOfRepayment.trim()
               : prev.sec8SourceOfRepayment,
-          clientPrayer:
-            !edited.clientPrayer && nar.clientPrayer?.trim()
-              ? nar.clientPrayer.trim()
-              : prev.clientPrayer,
           branchVisit:
             !edited.branchVisit && nar.branchVisit?.trim()
               ? nar.branchVisit.trim()
@@ -2594,15 +2602,106 @@ export default function App() {
 
   const prepareVerifiedSynchronizedExport = async (docType: MemoDocType) => {
     const activeTemplate = templates[docType];
+    let liveSnapshot: PreviewCaptureSnapshot | null = null;
+    if (docType === 'ic') {
+      liveSnapshot = captureLivePreviewRef.current?.() ?? null;
+      if (liveSnapshot?.hadOpenInlineEditors) {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 40));
+        liveSnapshot = captureLivePreviewRef.current?.() ?? liveSnapshot;
+      }
+    }
+
     const flushedIcPreviewHtml =
       docType === 'ic' && !activeTemplate
-        ? (flushPreviewHtmlRef.current?.() ?? caseRef.current.icPreviewHtml ?? null)
+        ? (liveSnapshot?.isCustomEdited
+            ? liveSnapshot.html
+            : flushPreviewHtmlRef.current?.() ?? caseRef.current.icPreviewHtml ?? null)
         : null;
 
     // Flush any queued microtask/state updates and persist central case data immediately
     await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
     await persistCentralCaseNow(true);
-    const syncedMemo = syncAppliedSnapshotFromRef();
+    let syncedMemo = syncAppliedSnapshotFromRef();
+
+    let aiBindings = null;
+    let extraPreviewSections: Array<{ heading: string; content: string }> = [];
+
+    if (docType === 'ic' && liveSnapshot?.visibleText?.trim()) {
+      const templateSlots = activeTemplate
+        ? await extractTemplateSlotCatalog(activeTemplate.bytes)
+        : [];
+      const response = await fetch('/api/gemini/synchronize-preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          previewText: liveSnapshot.visibleText,
+          hasCustomTemplate: Boolean(activeTemplate),
+          isCustomEdited: liveSnapshot.isCustomEdited,
+          templateSlots,
+          currentMemo: {
+            placeholders: syncedMemo.placeholders,
+            justificationLines: syncedMemo.justificationLines,
+            sourceOfRepayment: syncedMemo.sourceOfRepayment,
+            branchVisitReport: syncedMemo.branchVisitReport,
+            sec13BranchRecommendation: syncedMemo.sec13BranchRecommendation,
+            sec14IccdRecommendation: syncedMemo.sec14IccdRecommendation,
+            samdObservation: syncedMemo.samdObservation,
+            sec2NonFundedNote: syncedMemo.sec2NonFundedNote,
+            sec7OthersNote: syncedMemo.sec7OthersNote,
+            previousBoardDecisions: syncedMemo.branchProposal?.previousBoardDecisions || '',
+          },
+        }),
+      });
+      const syncResult = await parseJsonResponse<AiPreviewSyncResult>(
+        response,
+        'AI preview synchronization failed'
+      );
+
+      const mergedPlaceholders = { ...syncedMemo.placeholders };
+      for (const upd of syncResult.placeholderUpdates || []) {
+        const code = (upd?.code || '').trim();
+        const val = (upd?.value || '').trim();
+        if (code && val && val !== code) {
+          mergedPlaceholders[code] = val;
+        }
+      }
+      const nu = syncResult.narrativeUpdates || {};
+      const nextJust =
+        nu.justificationLines?.trim() ||
+        mergedPlaceholders['#51#'] ||
+        syncedMemo.justificationLines;
+      if (nextJust) mergedPlaceholders['#51#'] = nextJust;
+
+      const nextBp = syncedMemo.branchProposal
+        ? {
+            ...syncedMemo.branchProposal,
+            previousBoardDecisions:
+              nu.previousBoardDecisions?.trim() ||
+              syncedMemo.branchProposal.previousBoardDecisions,
+          }
+        : null;
+
+      syncedMemo = {
+        ...syncedMemo,
+        placeholders: mergedPlaceholders,
+        justificationLines: nextJust,
+        sourceOfRepayment: nu.sourceOfRepayment?.trim() || syncedMemo.sourceOfRepayment,
+        branchVisitReport: nu.branchVisitReport?.trim() || syncedMemo.branchVisitReport,
+        sec13BranchRecommendation:
+          nu.sec13BranchRecommendation?.trim() || syncedMemo.sec13BranchRecommendation,
+        sec14IccdRecommendation:
+          nu.sec14IccdRecommendation?.trim() || syncedMemo.sec14IccdRecommendation,
+        samdObservation: nu.samdObservation?.trim() || syncedMemo.samdObservation,
+        sec2NonFundedNote: nu.sec2NonFundedNote?.trim() || syncedMemo.sec2NonFundedNote,
+        sec7OthersNote: nu.sec7OthersNote?.trim() || syncedMemo.sec7OthersNote,
+        branchProposal: nextBp,
+      };
+      aiBindings = syncResult.templateBindings ?? [];
+      extraPreviewSections = (syncResult.extraPreviewSections ?? []).filter(
+        (s) => Boolean(s?.heading?.trim() || s?.content?.trim())
+      );
+    }
+
     const latest = caseRef.current;
     const syncedStageMemo =
       docType === 'ic'
@@ -2615,21 +2714,53 @@ export default function App() {
             latest.stageManualEditedSections
           );
 
-    const docxBlob = await generateSynchronizedDocxBlob(
+    const previewHtmlForDocx =
+      docType === 'ic' && !activeTemplate
+        ? (flushedIcPreviewHtml ??
+            (extraPreviewSections.length > 0 && liveSnapshot?.html ? liveSnapshot.html : null))
+        : null;
+
+    let docxBlob = await generateSynchronizedDocxBlob(
       docType,
       syncedMemo,
       activeTemplate,
       syncedStageMemo,
-      flushedIcPreviewHtml
+      previewHtmlForDocx,
+      { aiBindings, extraPreviewSections }
     );
-    const verification = await verifyPopulatedDocxBlob(
+    let verification = await verifyPopulatedDocxBlob(
       docxBlob,
       syncedMemo,
       docType,
       activeTemplate,
       syncedStageMemo,
-      { isDirectPreviewEdited: Boolean(flushedIcPreviewHtml) }
+      {
+        isDirectPreviewEdited: Boolean(previewHtmlForDocx),
+        expectedPreviewSnippets: liveSnapshot?.previewSnippets,
+      }
     );
+
+    if (!verification.verified && docType === 'ic' && !activeTemplate && !previewHtmlForDocx && liveSnapshot?.html) {
+      docxBlob = await generateSynchronizedDocxBlob(
+        docType,
+        syncedMemo,
+        null,
+        null,
+        liveSnapshot.html
+      );
+      verification = await verifyPopulatedDocxBlob(
+        docxBlob,
+        syncedMemo,
+        docType,
+        null,
+        null,
+        {
+          isDirectPreviewEdited: true,
+          expectedPreviewSnippets: liveSnapshot.previewSnippets,
+        }
+      );
+    }
+
     if (!verification.verified) {
       throw new Error(
         `Download verification failed: populated content for ${verification.missingLabels.join(', ')} was not included in the generated document.`
@@ -2849,6 +2980,7 @@ export default function App() {
             icPreviewHtml={icPreviewHtml}
             onIcPreviewHtmlChange={handleIcPreviewHtmlChange}
             flushPreviewHtmlRef={flushPreviewHtmlRef}
+            captureLivePreviewRef={captureLivePreviewRef}
           />
         )}
 

@@ -101,6 +101,21 @@ export async function saveCentralCaseState(
   }
 }
 
+function sanitizeLoadedCaseState(record: PersistedCaseState | null): PersistedCaseState | null {
+  if (!record) return null;
+  const ai = (record.aiSections ? { ...record.aiSections } : {}) as Record<string, unknown>;
+  delete ai.clientPrayer;
+  const edited = (
+    record.manualEditedSections ? { ...record.manualEditedSections } : {}
+  ) as Record<string, unknown>;
+  delete edited.clientPrayer;
+  return {
+    ...record,
+    aiSections: ai as unknown as AiSectionsData,
+    manualEditedSections: edited as Partial<Record<ScrutinySectionKey, boolean>>,
+  };
+}
+
 export async function loadCentralCaseState(): Promise<PersistedCaseState | null> {
   try {
     const db = await openCaseDb();
@@ -111,7 +126,7 @@ export async function loadCentralCaseState(): Promise<PersistedCaseState | null>
       req.onerror = () => reject(req.error || new Error('Failed to load case data.'));
     });
     db.close();
-    if (record) return record;
+    if (record) return sanitizeLoadedCaseState(record);
   } catch {
     // Fallback to localStorage below
   }
@@ -119,7 +134,7 @@ export async function loadCentralCaseState(): Promise<PersistedCaseState | null>
   try {
     if (typeof localStorage !== 'undefined') {
       const raw = localStorage.getItem(DB_NAME);
-      if (raw) return JSON.parse(raw) as PersistedCaseState;
+      if (raw) return sanitizeLoadedCaseState(JSON.parse(raw) as PersistedCaseState);
     }
   } catch {
     // Ignore parse/storage errors

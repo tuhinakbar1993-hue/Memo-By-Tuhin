@@ -1,10 +1,12 @@
 import JSZip from 'jszip';
 import type {
+  AiTemplateBinding,
   MemoDocType,
   MemoTemplateRecord,
   ResolvedICMemo,
   ResolvedStageMemo,
   TemplatePreviewBlock,
+  TemplateSlotDescriptor,
 } from '../types/memo';
 
 const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
@@ -388,8 +390,6 @@ export function buildTemplateTokenMap(
     customerId: ph['#69#'] || '',
     sourceOfRepayment: memo.sourceOfRepayment || '',
     sec8SourceOfRepayment: memo.sourceOfRepayment || '',
-    clientPrayer: memo.clientPrayer || '',
-    contentsOfClientsPrayer: memo.clientPrayer || '',
     branchVisit: memo.branchVisitReport || '',
     branchVisitReport: memo.branchVisitReport || '',
     branchRecommendation: memo.sec13BranchRecommendation || '',
@@ -509,7 +509,7 @@ function isSectionBoundaryText(text: string): boolean {
   }
   if (/^(?:1[0-7]|[1-9])\s*[.)]\s*[A-Za-z]/.test(t)) return true;
   if (
-    /^(?:Nature\s+of\s+Business|Liability\s+Position\s+of|Liability\s+of\s+the\s+Client|CIB\s+Status|Legal\s+Action\s+Status|Audit,\s*Compliance|Security\s*:|Source\s+of\s+Repayment|Sequence\s+of\s+Head\s+Office|Brief\s+Particulars\s+of\s+The\s+Client|Financials\s+of\s+The\s+Client|Contents\s+of\s+(?:the\s+)?Client[’']?s\s+Prayer|Branch\s+Visit\s+Report|Recommendation\s+of\s+(?:the\s+)?(?:Investment\s+Committee|Management\s+Executive\s+Committee|Branch)|AI\s+Cross-Verified\s+Facility|Branch\s+Recommendation|Recommendation\s+of\s+(?:Internal\s+Control|IC\s*&?\s*CD|ICCD)|Observations?\s*(?:and|&|\/)\s*Recommendations?\s*of\s*SAMD|SAMD\s*Observations?|Particulars\s+of\s+(?:the\s+)?(?:Proposed\s+)?Facility|Special\s+Term\(s\))/i.test(
+    /^(?:Nature\s+of\s+Business|Liability\s+Position\s+of|Liability\s+of\s+the\s+Client|CIB\s+Status|Legal\s+Action\s+Status|Audit,\s*Compliance|Security\s*:|Source\s+of\s+Repayment|Sequence\s+of\s+Head\s+Office|Brief\s+Particulars\s+of\s+The\s+Client|Financials\s+of\s+The\s+Client|Branch\s+Visit\s+Report|Recommendation\s+of\s+(?:the\s+)?(?:Investment\s+Committee|Management\s+Executive\s+Committee|Branch)|AI\s+Cross-Verified\s+Facility|Branch\s+Recommendation|Recommendation\s+of\s+(?:Internal\s+Control|IC\s*&?\s*CD|ICCD)|Observations?\s*(?:and|&|\/)\s*Recommendations?\s*of\s*SAMD|SAMD\s*Observations?|Particulars\s+of\s+(?:the\s+)?(?:Proposed\s+)?Facility|Special\s+Term\(s\))/i.test(
       t
     )
   ) {
@@ -1279,22 +1279,6 @@ function applyStructuralPopulations(
       ])
     ) {
       populateNarrativeHeading(xmlDoc, pEl, memo.sourceOfRepayment, false);
-      continue;
-    }
-
-    // 12. Contents of the Client's Prayer:
-    if (
-      /^(?:12\s*[.)]\s*)?Contents\s+of\s+(?:the\s+)?Client[’']?s\s+Prayer\s*:?/i.test(normText) &&
-      nonEmpty(memo.clientPrayer) &&
-      !paraReplacedAnyOf(replacedTokensMap, pEl, [
-        '#clientPrayer#',
-        '#contentsOfClientsPrayer#',
-        '{{clientPrayer}}',
-        '{{contentsOfClientsPrayer}}',
-        '[clientPrayer]',
-      ])
-    ) {
-      populateNarrativeHeading(xmlDoc, pEl, memo.clientPrayer, false);
       continue;
     }
 
@@ -2099,7 +2083,6 @@ function applyStructuralPopulations(
       else if (/^(Settlement\s*Amount|Exit\s*Amount)$/i.test(label)) trySet(nonEmpty(ph['#27#']));
       else if (/^(Settlement\s*Period|Settlement\s*Deadline)$/i.test(label)) trySet(nonEmpty(ph['#28#']));
       else if (/^(?:8\s*[.)]\s*)?Source\s+of\s+Repayment$/i.test(label)) trySet(nonEmpty(memo.sourceOfRepayment));
-      else if (/^(?:12\s*[.)]\s*)?Contents\s+of\s+(?:the\s+)?Client[’']?s\s+Prayer$/i.test(label)) trySet(nonEmpty(memo.clientPrayer));
       else if (/^(?:(?:12|13)\s*[.)]\s*)?Branch\s+Visit\s+Report$/i.test(label)) trySet(nonEmpty(memo.branchVisitReport));
       else if (/^(?:(?:12|13)\s*[.)]\s*)?Recommendation\s+of\s+(?:the\s+)?Branch$/i.test(label)) trySet(nonEmpty(memo.sec13BranchRecommendation));
       else if (/^(?:14\s*[.)]\s*)?Recommendation\s+of\s+(?:Internal\s+Control|IC\s*&?\s*CD|ICCD)/i.test(label)) {
@@ -2166,11 +2149,6 @@ function applyStructuralPopulations(
   ensureHeadingValue(
     memo.sourceOfRepayment,
     /^(?:8\s*[.)]\s*)?Source\s+of\s+Repayment\s*:?/i,
-    false
-  );
-  ensureHeadingValue(
-    memo.clientPrayer,
-    /^(?:12\s*[.)]\s*)?Contents\s+of\s+(?:the\s+)?Client[’']?s\s+Prayer\s*:?/i,
     false
   );
   ensureHeadingValue(
@@ -2274,6 +2252,161 @@ export async function inspectDocxTemplate(
   };
 }
 
+function buildPartSlotLookup(
+  xmlDoc: Document,
+  partKey: string
+): {
+  slots: TemplateSlotDescriptor[];
+  nodesBySlotId: Map<string, { kind: 'paragraph' | 'table_cell'; el: Element }>;
+} {
+  const slots: TemplateSlotDescriptor[] = [];
+  const nodesBySlotId = new Map<string, { kind: 'paragraph' | 'table_cell'; el: Element }>();
+  const partType: TemplateSlotDescriptor['part'] = partKey.startsWith('header')
+    ? 'header'
+    : partKey.startsWith('footer')
+      ? 'footer'
+      : 'document';
+
+  const container =
+    partType === 'document'
+      ? (firstDescendant(xmlDoc.documentElement, 'body') ?? xmlDoc.documentElement)
+      : xmlDoc.documentElement;
+
+  let pIdx = 0;
+  let tblIdx = 0;
+  let lastNonEmptyHeading = '';
+
+  for (let i = 0; i < container.childNodes.length; i++) {
+    const node = container.childNodes[i];
+    if (node.nodeType !== 1) continue;
+    const el = node as Element;
+    if (el.localName === 'p') {
+      const text = getParagraphPlainText(el).trim();
+      const slotId = `${partKey}:p:${pIdx}`;
+      pIdx++;
+      if (!/\.{3,}\s*\d+$/.test(text)) {
+        const isInteresting =
+          text.length > 0 || (lastNonEmptyHeading.length > 0 && partType === 'document');
+        if (isInteresting) {
+          slots.push({
+            slotId,
+            part: partType,
+            kind: 'paragraph',
+            contextLabel: text ? text.slice(0, 90) : `Paragraph below "${lastNonEmptyHeading.slice(0, 60)}"`,
+            currentText: text.slice(0, 220),
+          });
+          nodesBySlotId.set(slotId, { kind: 'paragraph', el });
+        }
+        if (text) lastNonEmptyHeading = text;
+      }
+    } else if (el.localName === 'tbl') {
+      const currentTblIdx = tblIdx++;
+      const trs = directChildren(el, 'tr');
+      const headerRowTexts =
+        trs.length > 0 ? directChildren(trs[0], 'tc').map((tc) => getCellPlainText(tc).trim()) : [];
+      for (let rIdx = 0; rIdx < trs.length; rIdx++) {
+        const tcs = directChildren(trs[rIdx], 'tc');
+        const rowLabel = tcs.length > 0 ? getCellPlainText(tcs[0]).trim() : '';
+        for (let cIdx = 0; cIdx < tcs.length; cIdx++) {
+          const tc = tcs[cIdx];
+          const text = getCellPlainText(tc).trim();
+          const slotId = `${partKey}:tbl:${currentTblIdx}:r:${rIdx}:c:${cIdx}`;
+          const colHdr = headerRowTexts[cIdx] || '';
+          const ctxParts = [
+            rowLabel && cIdx > 0 ? `Row: ${rowLabel.slice(0, 45)}` : '',
+            colHdr && rIdx > 0 ? `Col: ${colHdr.slice(0, 45)}` : '',
+          ].filter(Boolean);
+          slots.push({
+            slotId,
+            part: partType,
+            kind: 'table_cell',
+            contextLabel: ctxParts.join(' | ') || `Table ${currentTblIdx + 1} R${rIdx + 1}C${cIdx + 1}`,
+            currentText: text.slice(0, 220),
+          });
+          nodesBySlotId.set(slotId, { kind: 'table_cell', el: tc });
+        }
+      }
+    }
+  }
+
+  return { slots, nodesBySlotId };
+}
+
+/**
+ * Extracts editable paragraph & table-cell slot descriptors from an uploaded .docx template
+ * so Gemini can intelligently map preview contents onto template fields without losing formatting.
+ */
+export async function extractTemplateSlotCatalog(
+  templateBytes: Uint8Array
+): Promise<TemplateSlotDescriptor[]> {
+  const zip = await JSZip.loadAsync(templateBytes);
+  const parser = new DOMParser();
+  const xmlPaths = Object.keys(zip.files).filter((p) =>
+    /^word\/(document|header\d*|footer\d*)\.xml$/i.test(p)
+  );
+  const allSlots: TemplateSlotDescriptor[] = [];
+
+  for (const xp of xmlPaths) {
+    const xmlStr = await zip.files[xp].async('string');
+    const xmlDoc = parser.parseFromString(xmlStr, 'application/xml');
+    const partKey = xp.replace(/^word\//i, '').replace(/\.xml$/i, '');
+    const { slots } = buildPartSlotLookup(xmlDoc, partKey);
+    allSlots.push(...slots);
+    if (allSlots.length >= 220) break;
+  }
+
+  return allSlots.slice(0, 220);
+}
+
+function applyAiTemplateBindingsToDoc(
+  xmlDoc: Document,
+  partKey: string,
+  bindings: AiTemplateBinding[],
+  protectedParagraphs: Set<Element>,
+  replacedTokensMap: Map<Element, Set<string>>
+) {
+  const relevant = bindings.filter(
+    (b) => b.slotId && b.slotId.startsWith(`${partKey}:`) && nonEmpty(b.value)
+  );
+  if (relevant.length === 0) return;
+
+  const { nodesBySlotId } = buildPartSlotLookup(xmlDoc, partKey);
+  const fullDocNorm = normalizeVerifyText(
+    Array.from(xmlDoc.getElementsByTagNameNS(W_NS, 'p'))
+      .map((p) => getParagraphPlainText(p))
+      .join('\n')
+  );
+
+  for (const binding of relevant) {
+    const target = nodesBySlotId.get(binding.slotId);
+    if (!target) continue;
+    const cleanVal = binding.value.trim();
+    if (!cleanVal) continue;
+
+    if (target.kind === 'table_cell') {
+      const cellParas = directChildren(target.el, 'p');
+      if (cellParas.some((p) => protectedParagraphs.has(p) || (replacedTokensMap.get(p)?.size ?? 0) > 0)) {
+        continue;
+      }
+      const existing = getCellPlainText(target.el).trim();
+      if (normalizeVerifyText(existing) === normalizeVerifyText(cleanVal)) continue;
+      setCellTextPreservingFormat(xmlDoc, target.el, cleanVal);
+      continue;
+    }
+
+    const pEl = target.el;
+    if (protectedParagraphs.has(pEl) || (replacedTokensMap.get(pEl)?.size ?? 0) > 0) continue;
+    const existing = getParagraphPlainText(pEl).trim();
+    if (normalizeVerifyText(existing).includes(normalizeVerifyText(cleanVal))) continue;
+
+    if (binding.mode === 'append_after_colon' && existing.includes(':')) {
+      setParagraphValueAfterColon(xmlDoc, pEl, cleanVal);
+    } else if (binding.mode === 'replace_paragraph' && !fullDocNorm.includes(normalizeVerifyText(cleanVal))) {
+      setParagraphTextPreservingStyle(xmlDoc, pEl, cleanVal);
+    }
+  }
+}
+
 /**
  * Populates an uploaded .docx template strictly preserving 100% of its XML structure,
  * margins, orientation, fonts, sizes, spacing, borders, column widths, headers, and footers.
@@ -2282,7 +2415,8 @@ export async function populateDocxTemplate(
   templateBytes: Uint8Array,
   memo: ResolvedICMemo,
   _docType: MemoDocType,
-  stageMemo?: ResolvedStageMemo | null
+  stageMemo?: ResolvedStageMemo | null,
+  aiBindings?: AiTemplateBinding[] | null
 ): Promise<Blob> {
   const zip = await JSZip.loadAsync(templateBytes);
   const { requiredTokens, optionalTokens } = buildTemplateTokenMap(memo, stageMemo);
@@ -2303,6 +2437,7 @@ export async function populateDocxTemplate(
     const origXmlStr = await zip.files[xp].async('string');
     const xmlDeclMatch = origXmlStr.match(/^<\?xml[^?]*\?>\s*/i);
     const xmlDoc = parser.parseFromString(origXmlStr, 'application/xml');
+    const partKey = xp.replace(/^word\//i, '').replace(/\.xml$/i, '');
 
     const protectedParagraphs =
       xp === 'word/document.xml'
@@ -2325,6 +2460,10 @@ export async function populateDocxTemplate(
 
     if (xp === 'word/document.xml') {
       applyStructuralPopulations(xmlDoc, memo, replacedTokensMap, stageMemo);
+    }
+
+    if (aiBindings && aiBindings.length > 0) {
+      applyAiTemplateBindingsToDoc(xmlDoc, partKey, aiBindings, protectedParagraphs, replacedTokensMap);
     }
 
     let serialized = serializer.serializeToString(xmlDoc);
@@ -2354,7 +2493,7 @@ export async function verifyPopulatedDocxBlob(
   docType: MemoDocType,
   activeTemplate: MemoTemplateRecord | null,
   stageMemo?: ResolvedStageMemo | null,
-  options?: { isDirectPreviewEdited?: boolean }
+  options?: { isDirectPreviewEdited?: boolean; expectedPreviewSnippets?: string[] }
 ): Promise<{ verified: boolean; missingLabels: string[] }> {
   const zip = await JSZip.loadAsync(docxBlob);
   const parser = new DOMParser();
@@ -2376,9 +2515,21 @@ export async function verifyPopulatedDocxBlob(
 
   if (options?.isDirectPreviewEdited) {
     const hasDocXml = Boolean(zip.file('word/document.xml'));
+    const missingPreviewSnippets: string[] = [];
+    for (const snippet of options.expectedPreviewSnippets || []) {
+      const norm = normalizeVerifyText(snippet);
+      if (norm.length < 3) continue;
+      const probe = norm.length > 48 ? norm.slice(0, 48).trim() : norm;
+      if (!exportedText.includes(probe)) {
+        missingPreviewSnippets.push(probe);
+      }
+    }
     return {
-      verified: hasDocXml && exportedText.length > 0,
-      missingLabels: hasDocXml && exportedText.length > 0 ? [] : ['Edited Preview Content'],
+      verified: hasDocXml && exportedText.length > 0 && missingPreviewSnippets.length === 0,
+      missingLabels:
+        !hasDocXml || exportedText.length === 0
+          ? ['Edited Preview Content']
+          : missingPreviewSnippets.slice(0, 5),
     };
   }
 
@@ -2451,12 +2602,6 @@ export async function verifyPopulatedDocxBlob(
     memo.sourceOfRepayment,
     /^(?:8\.\s*)?Source\s+of\s+Repayment\s*:?/i,
     ['#sourceOfRepayment#', '#sec8SourceOfRepayment#', '{{sourceOfRepayment}}', '[sourceOfRepayment]']
-  );
-  checkNarrative(
-    "12. Contents of the Client's Prayer",
-    memo.clientPrayer,
-    /^(?:12\s*[.)]\s*)?Contents\s+of\s+(?:the\s+)?Client[’']?s\s+Prayer\s*:?/i,
-    ['#clientPrayer#', '#contentsOfClientsPrayer#', '{{clientPrayer}}', '{{contentsOfClientsPrayer}}', '[clientPrayer]']
   );
   checkNarrative(
     'Branch Visit Report',
@@ -2560,6 +2705,14 @@ export async function verifyPopulatedDocxBlob(
         missingLabels.push(`${lbl} (${code})`);
       }
     }
+    for (const snippet of options?.expectedPreviewSnippets || []) {
+      const norm = normalizeVerifyText(snippet);
+      if (norm.length < 4) continue;
+      const probe = norm.length > 48 ? norm.slice(0, 48).trim() : norm;
+      if (!exportedText.includes(probe)) {
+        missingLabels.push(`Preview text "${probe}"`);
+      }
+    }
   }
 
   return {
@@ -2598,8 +2751,6 @@ export function renderTemplatePreviewBlocks(
         text = `1. Nature of Business: ${ph['#54#']}`;
       } else if (/^(?:8\.\s*)?Source of Repayment\s*:/i.test(text) && nonEmpty(memo.sourceOfRepayment)) {
         text = `8. Source of Repayment: ${memo.sourceOfRepayment}`;
-      } else if (/^(?:12\.\s*)?Contents of (?:the )?Client[’']?s Prayer\s*:/i.test(text) && nonEmpty(memo.clientPrayer)) {
-        text = `12. Contents of the Client’s Prayer: ${memo.clientPrayer}`;
       } else if (/^(?:(?:12|13)\s*[.)]\s*)?Branch\s+Visit\s+Report\s*:/i.test(text) && nonEmpty(memo.branchVisitReport)) {
         const prefixMatch = text.match(/^(12|13)\s*[.)]\s*/);
         const num = prefixMatch ? prefixMatch[1] : '13';

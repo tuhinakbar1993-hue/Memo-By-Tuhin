@@ -30,6 +30,7 @@ import type {
   BatchScrutinyState,
   MemoDocType,
   MemoTemplateRecord,
+  PreviewCaptureSnapshot,
   ResolvedICMemo,
   ScrutinySectionKey,
   Section2AiData,
@@ -59,7 +60,6 @@ const SECTION_LABELS: Record<ScrutinySectionKey, string> = {
   sec9HoSanctions: '9. Sequence of Head Office Sanction(S)',
   sec10ClientParticulars: '10. Brief Particulars of the Client',
   sec11Financials: '11. Financials of The Client',
-  clientPrayer: "Contents of the Client’s Prayer",
   sec13BranchRecommendation: '12. Recommendation of The Branch',
   branchVisit: '13. Branch Visit Report',
   sec14IccdRecommendation: 'Recommendation of ICCD',
@@ -99,6 +99,7 @@ interface ICMemoPreviewProps {
   icPreviewHtml: string | null;
   onIcPreviewHtmlChange: (html: string | null) => void;
   flushPreviewHtmlRef: React.MutableRefObject<(() => string | null) | null>;
+  captureLivePreviewRef: React.MutableRefObject<(() => PreviewCaptureSnapshot | null) | null>;
 }
 
 const Token: React.FC<{ ph: Record<string, string>; code: string; bold?: boolean }> = ({
@@ -270,6 +271,95 @@ function sanitizePreviewHtml(rawHtml: string): string {
   return container.innerHTML;
 }
 
+function extractReadablePreviewTextAndSnippets(cleanHtml: string): {
+  visibleText: string;
+  badgeLabel: string;
+  previewSnippets: string[];
+} {
+  const container = document.createElement('div');
+  container.innerHTML = cleanHtml;
+  container.querySelectorAll('[data-preview-exclude="true"]').forEach((el) => el.remove());
+
+  const badgeEl = container.querySelector('[data-preview-badge="true"]');
+  const badgeLines = badgeEl
+    ? Array.from(badgeEl.childNodes)
+        .map((n) => (n.textContent || '').trim())
+        .filter(Boolean)
+    : [];
+  const badgeLabel =
+    badgeLines.length > 1
+      ? badgeLines.join('\n')
+      : (badgeEl?.textContent || '').trim() || 'Exit under BRPD 1\nCircular Letter No. 23';
+
+  const lines: string[] = [];
+  const snippets: string[] = [];
+  const snippetSet = new Set<string>();
+
+  const pushSnippet = (txt: string) => {
+    const clean = txt.replace(/\s+/g, ' ').trim();
+    if (clean.length < 6) return;
+    if (/^(Page Break|Optional Additional|\.{3,}|[#\-—]+)$/i.test(clean)) return;
+    const probe = clean.slice(0, 60);
+    if (!snippetSet.has(probe)) {
+      snippetSet.add(probe);
+      snippets.push(clean);
+    }
+  };
+
+  const walk = (el: Element) => {
+    if (
+      el.getAttribute('data-preview-exclude') === 'true' ||
+      el.getAttribute('data-preview-header') === 'true' ||
+      el.getAttribute('data-preview-pagebreak') === 'true'
+    ) {
+      return;
+    }
+    const tag = el.tagName.toUpperCase();
+    if (tag === 'TABLE') {
+      const trs = Array.from(el.querySelectorAll('tr'));
+      for (const tr of trs) {
+        const cells = Array.from(tr.children)
+          .filter((c) => c.tagName.toUpperCase() === 'TD' || c.tagName.toUpperCase() === 'TH')
+          .map((c) => (c.textContent || '').replace(/\s+/g, ' ').trim());
+        const rowLine = cells.filter(Boolean).join(' | ');
+        if (rowLine) {
+          lines.push(rowLine);
+          for (const c of cells) {
+            if (c && c !== ':' && c !== '-' && !/^0[1-3]/.test(c)) {
+              pushSnippet(c);
+            }
+          }
+        }
+      }
+      return;
+    }
+    const hasBlocks = Array.from(el.children).some((c) =>
+      ['P', 'DIV', 'TABLE', 'UL', 'OL', 'LI', 'H1', 'H2', 'H3', 'H4'].includes(c.tagName.toUpperCase())
+    );
+    if (!hasBlocks || tag === 'P' || tag === 'LI' || /^H[1-6]$/.test(tag)) {
+      const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (txt) {
+        lines.push(txt);
+        pushSnippet(txt);
+      }
+      return;
+    }
+    for (const child of Array.from(el.children)) {
+      walk(child);
+    }
+  };
+
+  for (const child of Array.from(container.children)) {
+    walk(child);
+  }
+
+  return {
+    visibleText: lines.join('\n'),
+    badgeLabel,
+    previewSnippets: snippets.slice(0, 45),
+  };
+}
+
 export const ICMemoPreview: React.FC<ICMemoPreviewProps> = ({
   memo,
   aiSections,
@@ -300,6 +390,7 @@ export const ICMemoPreview: React.FC<ICMemoPreviewProps> = ({
   icPreviewHtml,
   onIcPreviewHtmlChange,
   flushPreviewHtmlRef,
+  captureLivePreviewRef,
 }) => {
   const ph = memo.placeholders;
   const bp = memo.branchProposal;
@@ -334,12 +425,48 @@ export const ICMemoPreview: React.FC<ICMemoPreviewProps> = ({
     return icPreviewHtmlLatestRef.current;
   }, [previewEditMode, onIcPreviewHtmlChange]);
 
+  const captureLivePreviewSnapshot = useCallback((): PreviewCaptureSnapshot | null => {
+    const hadOpenInlineEditors = Object.values(editingSections).some(Boolean);
+    if (hadOpenInlineEditors) {
+      setEditingSections({});
+    }
+    let cleanHtml = '';
+    let isCustomEdited = false;
+
+    if (previewEditMode && editableHostRef.current) {
+      cleanHtml = sanitizePreviewHtml(editableHostRef.current.innerHTML);
+      icPreviewHtmlLatestRef.current = cleanHtml;
+      onIcPreviewHtmlChange(cleanHtml);
+      isCustomEdited = true;
+    } else if (icPreviewHtmlLatestRef.current !== null) {
+      cleanHtml = sanitizePreviewHtml(icPreviewHtmlLatestRef.current);
+      isCustomEdited = true;
+    } else if (readOnlySheetRef.current) {
+      cleanHtml = sanitizePreviewHtml(readOnlySheetRef.current.innerHTML);
+      isCustomEdited = false;
+    }
+
+    if (!cleanHtml.trim()) return null;
+    const { visibleText, badgeLabel, previewSnippets } =
+      extractReadablePreviewTextAndSnippets(cleanHtml);
+    return {
+      isCustomEdited,
+      html: cleanHtml,
+      visibleText,
+      badgeLabel,
+      previewSnippets,
+      hadOpenInlineEditors,
+    };
+  }, [editingSections, previewEditMode, onIcPreviewHtmlChange]);
+
   useEffect(() => {
     flushPreviewHtmlRef.current = flushPreviewEdits;
+    captureLivePreviewRef.current = captureLivePreviewSnapshot;
     return () => {
       flushPreviewHtmlRef.current = null;
+      captureLivePreviewRef.current = null;
     };
-  }, [flushPreviewHtmlRef, flushPreviewEdits]);
+  }, [flushPreviewHtmlRef, flushPreviewEdits, captureLivePreviewRef, captureLivePreviewSnapshot]);
 
   useEffect(() => {
     if (applySignal > 0) {
@@ -1023,7 +1150,6 @@ export const ICMemoPreview: React.FC<ICMemoPreviewProps> = ({
     key:
       | 'justification'
       | 'sec1NatureOfBusiness'
-      | 'clientPrayer'
       | 'branchVisit'
       | 'sec13BranchRecommendation'
       | 'sec14IccdRecommendation'
@@ -1036,7 +1162,6 @@ export const ICMemoPreview: React.FC<ICMemoPreviewProps> = ({
   const sec2LimitCode = ph['#56#'] && ph['#56#'].trim() !== '' ? '#56#' : '#6#';
   const hasSec12Ref =
     (ph['#64#'] && ph['#64#'].trim() !== '') || (ph['#65#'] && ph['#65#'].trim() !== '');
-  const hasClientPrayerContent = Boolean(memo.clientPrayer && memo.clientPrayer.trim());
   const hasIccdContent = Boolean(
     memo.sec14IccdRecommendation &&
       memo.sec14IccdRecommendation.trim() &&
@@ -1159,8 +1284,8 @@ export const ICMemoPreview: React.FC<ICMemoPreviewProps> = ({
                 : 'Custom IC Memo Preview Edits Saved — Downloaded .docx and .pdf files will match your edited IC Memo Preview.'}
             </p>
             {templates.ic && (
-              <p className="text-[11px] text-amber-800 font-medium">
-                Note: A custom uploaded .docx template is currently active for IC Memo. Remove the uploaded template below if you want exports generated from these Preview HTML edits.
+              <p className="text-[11px] text-emerald-900 font-medium">
+                Active custom .docx template detected — AI synchronization will map and populate these preview contents into your uploaded template format on download.
               </p>
             )}
           </div>
@@ -4315,27 +4440,11 @@ export const ICMemoPreview: React.FC<ICMemoPreviewProps> = ({
               ) : null}
             </div>
 
-            {/* Optional legacy Client Prayer & ICCD Controls (only included in document when explicitly populated) */}
+            {/* Optional ICCD Controls (only included in document when explicitly populated) */}
             <div data-preview-exclude="true" className="border-t border-dashed border-slate-200 pt-2 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-sans text-[11px] font-medium text-slate-500">
-                  Optional Additional Sections (included in output only when populated): Contents of Client’s Prayer
-                </span>
-                <SectionActionToolbar {...toolbarProps('clientPrayer')} />
-              </div>
-              {isEditing('clientPrayer') && (
-                <textarea
-                  rows={3}
-                  value={aiSections.clientPrayer ?? memo.clientPrayer}
-                  onChange={(e) => updateNarrativeAi('clientPrayer', e.target.value)}
-                  placeholder="Enter Contents of the Client’s Prayer or click Scrutinize and Fill Up Through AI..."
-                  className="w-full font-memo text-[10pt] p-2 border border-emerald-600 rounded bg-emerald-50/20 focus:outline-none"
-                />
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-sans text-[11px] font-medium text-slate-500">
-                  Optional Additional Sections: Recommendation of ICCD
+                  Optional Additional Sections (included in output only when populated): Recommendation of ICCD
                 </span>
                 <SectionActionToolbar {...toolbarProps('sec14IccdRecommendation')} />
               </div>
@@ -4349,13 +4458,6 @@ export const ICMemoPreview: React.FC<ICMemoPreviewProps> = ({
                 />
               )}
             </div>
-
-            {hasClientPrayerContent && (
-              <p className="text-[10pt]">
-                <span className="font-bold underline">Contents of the Client’s Prayer:</span>{' '}
-                <span className="whitespace-pre-line">{memo.clientPrayer.trim()}</span>
-              </p>
-            )}
 
             {hasIccdContent && (
               <p className="text-[10pt]">

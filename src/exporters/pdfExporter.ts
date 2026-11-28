@@ -2,6 +2,7 @@ import { renderAsync } from 'docx-preview';
 import html2canvas from 'html2canvas-pro';
 import { jsPDF } from 'jspdf';
 import type {
+  AiTemplateBinding,
   MemoDocType,
   MemoTemplateRecord,
   ResolvedICMemo,
@@ -153,17 +154,29 @@ export async function generateSynchronizedDocxBlob(
   memo: ResolvedICMemo,
   activeTemplate: MemoTemplateRecord | null,
   stageMemo?: ResolvedStageMemo | null,
-  previewHtml?: string | null
+  previewHtml?: string | null,
+  options?: {
+    aiBindings?: AiTemplateBinding[] | null;
+    extraPreviewSections?: Array<{ heading: string; content: string }>;
+  }
 ): Promise<Blob> {
   if (activeTemplate) {
-    return populateDocxTemplate(activeTemplate.bytes, memo, docType, stageMemo);
+    return populateDocxTemplate(
+      activeTemplate.bytes,
+      memo,
+      docType,
+      stageMemo,
+      options?.aiBindings
+    );
   }
 
   if (docType === 'ic') {
     if (previewHtml && previewHtml.trim()) {
       return generateDocxFromPreviewHtml(previewHtml);
     }
-    return generateICMemoDocxBlob(memo);
+    return generateICMemoDocxBlob(memo, {
+      extraPreviewSections: options?.extraPreviewSections,
+    });
   }
 
   if (!stageMemo) {
@@ -317,8 +330,19 @@ export async function generateMemoPdfBlob(
   memo: ResolvedICMemo,
   activeTemplate: MemoTemplateRecord | null,
   stageMemo?: ResolvedStageMemo | null,
-  previewHtml?: string | null
+  previewHtml?: string | null,
+  options?: {
+    aiBindings?: AiTemplateBinding[] | null;
+    extraPreviewSections?: Array<{ heading: string; content: string }>;
+  }
 ): Promise<Blob> {
-  const docxBlob = await generateSynchronizedDocxBlob(docType, memo, activeTemplate, stageMemo, previewHtml);
+  const docxBlob = await generateSynchronizedDocxBlob(
+    docType,
+    memo,
+    activeTemplate,
+    stageMemo,
+    previewHtml,
+    options
+  );
   return generatePdfFromDocxBlob(docxBlob);
 }
