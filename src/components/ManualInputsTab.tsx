@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Download,
   FileSpreadsheet,
   FileUp,
   FolderOpen,
@@ -46,6 +47,10 @@ interface ManualInputsTabProps {
   onApplyAllChanges: () => void;
   hasPendingChanges: boolean;
   onClearAllData: () => void;
+  onDownloadDocx: () => Promise<void>;
+  onDownloadPdf: () => Promise<void>;
+  downloading: boolean;
+  downloadingPdf: boolean;
 }
 
 const DOC_ORDER: DocumentKey[] = [
@@ -79,6 +84,10 @@ export const ManualInputsTab: React.FC<ManualInputsTabProps> = ({
   onApplyAllChanges,
   hasPendingChanges,
   onClearAllData,
+  onDownloadDocx,
+  onDownloadPdf,
+  downloading,
+  downloadingPdf,
 }) => {
   const [showAllFields, setShowAllFields] = useState(true);
   const [searchFilter, setSearchFilter] = useState('');
@@ -170,6 +179,34 @@ export const ManualInputsTab: React.FC<ManualInputsTabProps> = ({
             className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-emerald-800 hover:bg-emerald-900 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <span>Open IC Memo Preview</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void onDownloadDocx()}
+            disabled={downloading || downloadingPdf}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded-lg transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
+          >
+            {downloading ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Download className="w-4 h-4" />
+            )}
+            <span>{downloading ? 'Building...' : 'Download .docx'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void onDownloadPdf()}
+            disabled={downloading || downloadingPdf}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
+          >
+            {downloadingPdf ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Download className="w-4 h-4" />
+            )}
+            <span>{downloadingPdf ? 'Rendering...' : 'Download .pdf'}</span>
           </button>
         </div>
       </div>

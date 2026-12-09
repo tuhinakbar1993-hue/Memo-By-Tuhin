@@ -538,11 +538,40 @@ function convertHtmlTableToDocx(tbl: Element): Table {
       if ((occupied[i] ?? 0) > 0) occupied[i]--;
     }
 
+    if (rowCells.length === 0) {
+      rowCells.push(
+        cell([p([], { align: AlignmentType.LEFT, before: 8, after: 8, line: 220 })], {
+          widthTwips: isPage1AutoFit ? undefined : targetTableTwips,
+          widthPct: isPage1AutoFit ? 100 : undefined,
+          borders: tblFallbackBorder,
+          marginTB: 20,
+          marginLR: 70,
+        })
+      );
+    }
+
     docRows.push(
       new TableRow({
         tableHeader: isHeaderTr,
         cantSplit: true,
         children: rowCells,
+      })
+    );
+  }
+
+  if (docRows.length === 0) {
+    docRows.push(
+      new TableRow({
+        cantSplit: true,
+        children: [
+          cell([p([], { align: AlignmentType.LEFT, before: 8, after: 8, line: 220 })], {
+            widthTwips: isPage1AutoFit ? undefined : targetTableTwips,
+            widthPct: isPage1AutoFit ? 100 : undefined,
+            borders: tblFallbackBorder,
+            marginTB: 20,
+            marginLR: 70,
+          }),
+        ],
       })
     );
   }
