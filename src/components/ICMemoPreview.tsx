@@ -45,6 +45,7 @@ import type {
   Section10Particulars,
   Section11AiData,
 } from '../types/memo';
+import { formatMillionString } from '../utils/numberFormat';
 import { TemplateManagerPanel } from './TemplateManagerPanel';
 import { ValidationPanel } from './ValidationPanel';
 
@@ -2226,6 +2227,21 @@ export const ICMemoPreview: React.FC<ICMemoPreviewProps> = ({
                             'sec2LiabilityOurBank'
                           )
                         }
+                        onBlur={(e) => {
+                          const formatted = formatMillionString(e.target.value);
+                          if (formatted !== currentSec2(aiSections.sec2LiabilityOurBank).limit) {
+                            onUpdateAiSections(
+                              (prev) => ({
+                                ...prev,
+                                sec2LiabilityOurBank: {
+                                  ...currentSec2(prev.sec2LiabilityOurBank),
+                                  limit: formatted,
+                                },
+                              }),
+                              'sec2LiabilityOurBank'
+                            );
+                          }
+                        }}
                         className="mt-0.5 w-full px-2 py-1 border border-slate-300 rounded bg-white"
                       />
                     </label>
@@ -3139,6 +3155,18 @@ export const ICMemoPreview: React.FC<ICMemoPreviewProps> = ({
                             'sec7Security'
                           )
                         }
+                        onBlur={(e) => {
+                          const formatted = formatMillionString(e.target.value);
+                          if (formatted !== currentSec7(aiSections.sec7Security).primaryTotal) {
+                            onUpdateAiSections(
+                              (prev) => ({
+                                ...prev,
+                                sec7Security: { ...currentSec7(prev.sec7Security), primaryTotal: formatted },
+                              }),
+                              'sec7Security'
+                            );
+                          }
+                        }}
                         className="mt-0.5 w-full px-2 py-1 border border-slate-300 rounded bg-white"
                       />
                     </label>
@@ -3202,6 +3230,23 @@ export const ICMemoPreview: React.FC<ICMemoPreviewProps> = ({
                               };
                             }, 'sec7Security')
                           }
+                          onBlur={(e) => {
+                            const formatted = formatMillionString(e.target.value);
+                            if (formatted !== r.value) {
+                              onUpdateAiSections((prev) => {
+                                const base = currentSec7(prev.sec7Security);
+                                return {
+                                  ...prev,
+                                  sec7Security: {
+                                    ...base,
+                                    primaryRows: base.primaryRows.map((row, idx) =>
+                                      idx === i ? { ...row, value: formatted } : row
+                                    ),
+                                  },
+                                };
+                              }, 'sec7Security');
+                            }
+                          }}
                           className="col-span-4 px-2 py-1 border border-slate-300 rounded bg-white text-[11px]"
                         />
                       </div>
@@ -3283,6 +3328,24 @@ export const ICMemoPreview: React.FC<ICMemoPreviewProps> = ({
                                       };
                                     }, 'sec7Security')
                                   }
+                                  onBlur={(e) => {
+                                    if (field === 'schedule') return;
+                                    const formatted = formatMillionString(e.target.value);
+                                    if (formatted !== r[field]) {
+                                      onUpdateAiSections((prev) => {
+                                        const base = currentSec7(prev.sec7Security);
+                                        return {
+                                          ...prev,
+                                          sec7Security: {
+                                            ...base,
+                                            valuationRows: base.valuationRows.map((row, idx) =>
+                                              idx === i ? { ...row, [field]: formatted } : row
+                                            ),
+                                          },
+                                        };
+                                      }, 'sec7Security');
+                                    }
+                                  }}
                                   className="w-full px-1 py-0.5 border border-slate-300 rounded bg-white text-[10px]"
                                 />
                               </td>
@@ -3734,6 +3797,28 @@ export const ICMemoPreview: React.FC<ICMemoPreviewProps> = ({
                               };
                             }, 'sec10ClientParticulars')
                           }
+                          onBlur={(e) => {
+                            if (field !== 'limitOfInvestment') return;
+                            const formatted = formatMillionString(e.target.value);
+                            if (
+                              formatted !==
+                              currentSec10(aiSections.sec10ClientParticulars).particulars[field]
+                            ) {
+                              onUpdateAiSections((prev) => {
+                                const base = currentSec10(prev.sec10ClientParticulars);
+                                return {
+                                  ...prev,
+                                  sec10ClientParticulars: {
+                                    ...base,
+                                    particulars: {
+                                      ...base.particulars,
+                                      [field]: formatted,
+                                    },
+                                  },
+                                };
+                              }, 'sec10ClientParticulars');
+                            }
+                          }}
                           className="mt-0.5 w-full px-2 py-1 border border-slate-300 rounded bg-white text-[11px]"
                         />
                       </label>

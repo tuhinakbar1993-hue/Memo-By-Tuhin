@@ -86,6 +86,33 @@ export const IC_PLACEHOLDER_SPECS: PlaceholderSpec[] = [
   { code: '#69#', label: 'Customer ID / CIS', source: 'Account Statement (Customer ID)' },
 ];
 
+export const MILLION_DECIMAL_CODES = new Set([
+  '#4#',
+  '#6#',
+  '#7#',
+  '#8#',
+  '#10#',
+  '#11#',
+  '#12#',
+  '#25#',
+  '#27#',
+  '#31#',
+  '#33#',
+  '#34#',
+  '#35#',
+  '#45#',
+  '#47#',
+  '#56#',
+  '#59#',
+  '#60#',
+]);
+
+export const CALCULATED_MILLION_CODES = new Set(['#32#', '#42#', '#44#']);
+
+export function isMillionPlaceholderCode(code: string): boolean {
+  return MILLION_DECIMAL_CODES.has(code) || CALCULATED_MILLION_CODES.has(code);
+}
+
 export function resolveICMemo(
   docs: ExtractedDocumentsState,
   manual: ManualInputsData,
@@ -214,6 +241,30 @@ export function resolveICMemo(
         mergedBp.section10Particulars.limitOfInvestment
       );
     }
+    if (mergedBp.section7PrimaryTotal) {
+      mergedBp.section7PrimaryTotal = formatMillionString(mergedBp.section7PrimaryTotal);
+    }
+    if (mergedBp.section7PrimaryRows?.length) {
+      mergedBp.section7PrimaryRows = mergedBp.section7PrimaryRows.map((r) => ({
+        ...r,
+        value: formatMillionString(r.value),
+      }));
+    }
+    if (mergedBp.section7ValuationRows?.length) {
+      mergedBp.section7ValuationRows = mergedBp.section7ValuationRows.map((r) => ({
+        ...r,
+        origBranchMv: formatMillionString(r.origBranchMv),
+        origBranchFsv: formatMillionString(r.origBranchFsv),
+        origSurvMv: formatMillionString(r.origSurvMv),
+        origSurvFsv: formatMillionString(r.origSurvFsv),
+        presBranchMv: formatMillionString(r.presBranchMv),
+        presBranchFsv: formatMillionString(r.presBranchFsv),
+        presSurvMv: formatMillionString(r.presSurvMv),
+        presSurvFsv: formatMillionString(r.presSurvFsv),
+        presAvMv: formatMillionString(r.presAvMv),
+        presAvFsv: formatMillionString(r.presAvFsv),
+      }));
+    }
   }
 
   const base: Record<string, string> = {
@@ -264,7 +315,7 @@ export function resolveICMemo(
           ? bdtToMillionStr(cof.surplusDeficitBDT)
           : '',
 
-    // 5.8 Branch Proposal (already in Million BDT — formatted to 3 decimal places when numeric)
+    // 5.8 Branch Proposal (already in Million BDT — formatted to 4 decimal places when numeric)
     '#6#': formatMillionString(bp?.limitOriginal) || formatMillionString(bp?.sec2Limit) || '',
     '#33#': formatMillionString(bp?.securityMV),
     '#34#': formatMillionString(bp?.securityFSV),
@@ -280,27 +331,6 @@ export function resolveICMemo(
     // 6. AI Generate (#51#)
     '#51#': ai.justification !== null ? ai.justification.trim() : '',
   };
-
-  const MILLION_DECIMAL_CODES = new Set([
-    '#4#',
-    '#6#',
-    '#7#',
-    '#8#',
-    '#10#',
-    '#11#',
-    '#12#',
-    '#25#',
-    '#27#',
-    '#31#',
-    '#33#',
-    '#34#',
-    '#35#',
-    '#45#',
-    '#47#',
-    '#56#',
-    '#59#',
-    '#60#',
-  ]);
 
   // Apply non-calculated manual overrides first so calculated fields react to user edits
   const resolved: Record<string, string> = { ...base };

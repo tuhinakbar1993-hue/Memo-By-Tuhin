@@ -7,6 +7,7 @@ import { StageMemoTab } from './components/StageMemoTab';
 import {
   INITIAL_STAGE_AI_SECTIONS,
   INITIAL_STAGE_INPUTS,
+  isMillionPlaceholderCode,
   resolveICMemo,
   resolveStageMemo,
   STAGE_SECTIONS_BY_DOC,
@@ -60,11 +61,37 @@ import {
   loadCentralCaseState,
   saveCentralCaseState,
 } from './utils/caseStorage';
+import { formatMillionString } from './utils/numberFormat';
 import {
   deleteTemplateRecord,
   loadAllTemplateRecords,
   saveTemplateRecord,
 } from './utils/templateStorage';
+
+const MANUAL_MILLION_FIELDS: ReadonlyArray<keyof ManualInputsData> = [
+  'waiverAmount',
+  'settlementAmount',
+  'waiverRecClientBranch',
+  'waiverRecHO',
+];
+
+function normalizeManualInputsPrecision(inputs: ManualInputsData): ManualInputsData {
+  const next = { ...inputs };
+  for (const field of MANUAL_MILLION_FIELDS) {
+    if (next[field]) {
+      next[field] = formatMillionString(next[field]);
+    }
+  }
+  return next;
+}
+
+function normalizeOverridesPrecision(ov: Record<string, string>): Record<string, string> {
+  const next: Record<string, string> = {};
+  for (const [k, v] of Object.entries(ov)) {
+    next[k] = isMillionPlaceholderCode(k) && v ? formatMillionString(v) : v;
+  }
+  return next;
+}
 
 function isHtmlPayload(contentType: string, text: string): boolean {
   if (/text\/html/i.test(contentType)) return true;
@@ -724,9 +751,12 @@ export default function App() {
 
       const hydrated = {
         extractedDocs: { ...INITIAL_EXTRACTED_DOCS, ...(saved.extractedDocs || {}) },
-        manualInputs: { ...INITIAL_MANUAL_INPUTS, ...(saved.manualInputs || {}) },
+        manualInputs: normalizeManualInputsPrecision({
+          ...INITIAL_MANUAL_INPUTS,
+          ...(saved.manualInputs || {}),
+        }),
         aiSections: cleanAiSections,
-        overrides: saved.overrides || {},
+        overrides: normalizeOverridesPrecision(saved.overrides || {}),
         manualEditedSections: cleanManualEdited,
         stageInputs: { ...INITIAL_STAGE_INPUTS, ...(saved.stageInputs || {}) },
         stageAiSections: {
@@ -1872,7 +1902,7 @@ export default function App() {
         const code = (item?.key || '').trim();
         const val = (item?.value || '').trim();
         if (code && val) {
-          nextOverrides[code] = val;
+          nextOverrides[code] = isMillionPlaceholderCode(code) ? formatMillionString(val) : val;
           countExtracted++;
         }
       }
@@ -1885,7 +1915,7 @@ export default function App() {
           (Object.keys(ext.manualInputs || {}) as Array<keyof ManualInputsData>).forEach((k) => {
             const v = (ext.manualInputs?.[k] ?? '').trim();
             if (v) {
-              next[k] = v;
+              next[k] = MANUAL_MILLION_FIELDS.includes(k) ? formatMillionString(v) : v;
               countExtracted++;
             }
           });
@@ -2576,6 +2606,8 @@ export default function App() {
   };
 
   const handleApplyAllChanges = () => {
+    setManualInputsSync((prev) => normalizeManualInputsPrecision(prev));
+    setOverridesSync((prev) => normalizeOverridesPrecision(prev));
     flushPreviewHtmlRef.current?.();
     void persistCentralCaseNow(true);
     syncAppliedSnapshotFromRef();

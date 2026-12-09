@@ -101,7 +101,7 @@ function getScrutinyConfig(section: ScrutinySectionKey): {
 Write clean, formal banking text strictly for IC Memo item "Justification of The Proposed Facility:" ("a.") filling up ONLY points 1, 2, and 3.
 STRICT FORMAT: Output points 1, 2, and 3 in EXACTLY three (3) concise single-line statements separated by single newlines ("1. ...", "2. ...", "3. ..."), covering:
 1. Client's current business/financial position and genuine distress reflected in the Branch Proposal.
-2. Recovery and settlement rationale (down payment, principal/Cost of Fund recovery, and protection of bank interest) grounded strictly in the Branch Proposal and provided figures (Million BDT up to 3 decimal places).
+2. Recovery and settlement rationale (down payment, principal/Cost of Fund recovery, and protection of bank interest) grounded strictly in the Branch Proposal and provided figures (Million BDT up to 4 decimal places).
 3. Immediate reduction/regularization of classified NPL exposure and avoidance of prolonged litigation.
 IMPORTANT: Do NOT include points 4 or 5 (fraud/forgery and willful defaulter statements are fixed separately in the memo and must remain unchanged). Keep each of lines 1, 2, and 3 to one concise line without extra blank lines.
 CRITICAL CLEAN-TEXT RULES: Output ONLY formal banking justification lines 1, 2, and 3 in "text". Do NOT include conversational openings, AI notes, or explanations ("Based on the uploaded document", "Here is...", etc.), and do NOT use markdown asterisks.
@@ -136,7 +136,7 @@ If the Branch Proposal does not state the nature of business, set "text" to "" a
       return {
         prompt: `Scrutinize Section "2. Liability Position of the Clients and Its Sister Concerns with Our Bank" in the uploaded Branch Proposal.
 Extract strictly what appears in the Branch Proposal:
-- limit: Sanctioned limit in Million BDT up to 3 decimal places (e.g. "0.500" or "0.500 Million"; "" if absent).
+- limit: Sanctioned limit in Million BDT up to 4 decimal places (e.g. "0.5000" or "0.5000 Million"; "" if absent).
 - validity: Validity / expiry date and status (e.g. "01.09.2025 (Exp.)"; "" if absent).
 - remarks: Exact remarks in Section 2 table ("" if blank).
 - nonFundedNote: Exact Non-Funded or sister concern note in Section 2 table ("" if blank/Nil).
@@ -305,11 +305,11 @@ Extract:
 - "c. Others:" / "(iii) Others:" (and any MV / FSV values mentioned under Remarks or Security Value).
 Extract strictly and factually ONLY what appears in the uploaded Branch Proposal — NEVER invent, assume, or guess missing figures or property descriptions:
 - primaryNote: Text next to "(i) Primary:" / "a. Primary:" (e.g., "Nil", "N/A", or stated summary). Ignore instructional brackets like "[Write Nil in the value column if no value]". Leave "" if none.
-- primaryRows: All rows from the Primary Security table (particulars, value). Express monetary values in Million BDT up to 3 decimal places when currency amounts are provided (or preserve "Nil" / "N/A" as written; use "" if a cell is blank).
-- primaryTotal: Total value of primary security in Million BDT up to 3 decimal places if numeric, or "Nil"/"N/A"/"" as stated.
+- primaryRows: All rows from the Primary Security table (particulars, value). Express monetary values in Million BDT up to 4 decimal places when currency amounts are provided (or preserve "Nil" / "N/A" as written; use "" if a cell is blank).
+- primaryTotal: Total value of primary security in Million BDT up to 4 decimal places if numeric, or "Nil"/"N/A"/"" as stated.
 - collateralNote: Text next to "(ii) Collateral:" / "b. Collateral:" (e.g., "N/A", "Nil", or stated summary; leave "" if blank).
 - collateralSchedules: Actual populated collateral schedule descriptions from the Branch Proposal (do NOT include blank/unfilled template hints like "Full Schedule with owner name as per Mortgage Deed." unless accompanied by real details; return [] if marked N/A or blank).
-- valuationRows: Actual populated rows from the Collateral Valuation table (schedule, origBranchMv, origBranchFsv, origSurvMv, origSurvFsv, presBranchMv, presBranchFsv, presSurvMv, presSurvFsv, presAvMv, presAvFsv). Convert monetary figures to Million BDT up to 3 decimal places when numeric; leave blank cells as "".
+- valuationRows: Actual populated rows from the Collateral Valuation table (schedule, origBranchMv, origBranchFsv, origSurvMv, origSurvFsv, presBranchMv, presBranchFsv, presSurvMv, presSurvFsv, presAvMv, presAvFsv). Convert monetary figures to Million BDT up to 4 decimal places when numeric; leave blank cells as "".
 - coveragePct: "Outstanding to Lowest Security value Coverage (%)" value if actually stated (or "" if blank).
 - othersNote: Relevant details stated under "c. Others:" / "(iii) Others:" beyond generic boilerplate (or "" if none).
 - summary: A concise formal banking assessment of (i) Primary and (ii) Collateral security grounded strictly in the Branch Proposal (stating explicitly if marked Nil/N/A or lacking valuation figures).`,
@@ -616,7 +616,7 @@ STRICT FORMAT: Fill up this section in EXACTLY five (5) concise single-line numb
 3. Collateral security (primary and collateral security details and MV/FSV valuation or absence/N/A per the uploaded documents).
 4. Legal cases (legal action/suit status strictly per Section 5 of the Branch Proposal and uploaded records).
 5. SAMD Recommendation (formal SAMD recommendation on the proposed Exit with Waiver terms, settlement amount/period, and compliance with applicable circulars/special terms).
-FINANCIAL STANDARD: Express all financial figures in Million BDT up to 3 decimal places (unless stated otherwise).
+FINANCIAL STANDARD: Express all financial figures in Million BDT up to 4 decimal places (unless stated otherwise).
 CRITICAL CLEAN-TEXT RULES: Keep each of the 5 points to one concise, factual line supported strictly by the uploaded documents and context; do NOT invent, assume, or introduce unsupported details. Do NOT add conversational remarks ("Here is...", "Based on the uploaded document..."), disclaimers, meta-commentary, extra blank lines, or markdown asterisks. Record any missing source inputs strictly in "insufficientReason".`,
         schema: {
           type: Type.OBJECT,
@@ -1149,7 +1149,7 @@ const SCRUTINY_SYSTEM_INSTRUCTION =
   'You are a Senior Credit Analyst at the Special Asset Management Division (SAMD), Head Office, Sammilito Islami Bank PLC (Union Bank PLC Unit), Dhaka. ' +
   'Your primary source document is the uploaded Branch Proposal (both its page images and extracted text). ' +
   'Scrutinize the Branch Proposal thoroughly and produce content strictly tailored to the requested IC Memo section. ' +
-  'FINANCIAL STANDARD: Express all financial figures in Million BDT up to 3 decimal places (e.g., "0.500", "0.280", "0.050"), unless stated otherwise. ' +
+  'FINANCIAL STANDARD: Express all financial figures in Million BDT up to 4 decimal places (e.g., "0.5000", "0.2800", "0.0500"), unless stated otherwise. ' +
   'CRITICAL INTEGRITY RULE: Never invent, assume, or fabricate any facts, figures, dates, case numbers, valuations, names, observations, or recommendations not supported by the Branch Proposal (and verified memo figures provided in context). ' +
   'OUTPUT PURITY RULE: Output ONLY the official formal banking memorandum text/fields matching the section heading. NEVER add conversational remarks ("Here is...", "Based on the uploaded document..."), disclaimers, AI processing notes, scrutiny commentary, or markdown asterisks inside memo text. If required information is unavailable in the Branch Proposal, leave missing fields blank ("") and report what is missing strictly inside "insufficientReason" (or "summary" for structured tables).';
 
@@ -2396,7 +2396,7 @@ ${promptBlocks.join('\n\n')}`;
       const prompt = `You are a Senior Credit Analyst at SAMD, Head Office, Sammilito Islami Bank PLC.
 Carefully read, extract, identify, and scrutinize EVERY page, table, and narrative from the uploaded ${sourceRole} ("${source.fileName}") to prepare the ${targetRole}.
 NEVER omit, alter, or fabricate numbers, dates, account titles, or facts. Leave absent fields as "" and list any missing, unreadable, or inconsistent items inside "auditFindings.discrepanciesOrMissing".
-Keep all numeric figures strictly in Million BDT up to 3 decimal places matching the document (clean numbers like "1.610" where appropriate for placeholders).
+Keep all numeric figures strictly in Million BDT up to 4 decimal places matching the document (clean numbers like "1.6100" where appropriate for placeholders).
 
 Current User Stage Reference Inputs (use if document lacks them, or report if document differs):
 ${JSON.stringify(stageInputs ?? {})}
@@ -2767,13 +2767,13 @@ ${contextStr}`;
       const ai = aiClient.ai;
 
       const systemInstruction =
-        'You are a Senior Credit Analyst at the Special Asset Management Division (SAMD), Head Office, Sammilito Islami Bank PLC (Union Bank PLC Unit), Dhaka. Write formal, concise, objective banking memorandum prose strictly grounded in the provided document data and figures in Million BDT up to 3 decimal places. Do not invent figures or facts not present in the context.';
+        'You are a Senior Credit Analyst at the Special Asset Management Division (SAMD), Head Office, Sammilito Islami Bank PLC (Union Bank PLC Unit), Dhaka. Write formal, concise, objective banking memorandum prose strictly grounded in the provided document data and figures in Million BDT up to 4 decimal places. Do not invent figures or facts not present in the context.';
 
       let userPrompt = '';
 
       if (section === 'justification') {
         userPrompt = `Scrutinize the IC Memo data (placeholders, settlement/waiver figures, Cost of Fund, security, classification, source of repayment) and all relevant details of the Branch Proposal below, and write points 1, 2, and 3 for placeholder #51# under "Justification of The Proposed Facility".
-Format as EXACTLY 3 concise single-line numbered justification points separated by newlines ("1. ...", "2. ...", "3. ..."), covering: (1) client's current business/financial position and genuine distress without willful default, (2) recovery & settlement math (down payment / principal / cost of fund coverage & protection of bank interest in Million BDT up to 3 decimal places), and (3) immediate reduction of classified/NPL exposure and avoidance of prolonged litigation.
+Format as EXACTLY 3 concise single-line numbered justification points separated by newlines ("1. ...", "2. ...", "3. ..."), covering: (1) client's current business/financial position and genuine distress without willful default, (2) recovery & settlement math (down payment / principal / cost of fund coverage & protection of bank interest in Million BDT up to 4 decimal places), and (3) immediate reduction of classified/NPL exposure and avoidance of prolonged litigation.
 Do NOT include points 4 or 5 (those remain unchanged in the memo). Keep each point to one concise line. Do NOT use markdown bolding or asterisks.
 
 Context:
@@ -2793,7 +2793,7 @@ Format in EXACTLY five (5) concise single-line numbered points separated by newl
 3. Collateral security.
 4. Legal cases.
 5. SAMD Recommendation.
-Express all financial figures in Million BDT up to 3 decimal places. Ensure every observation and recommendation is relevant to the proposal and strictly supported by the uploaded documents without inventing unsupported facts. Do NOT use markdown bolding or asterisks.
+Express all financial figures in Million BDT up to 4 decimal places. Ensure every observation and recommendation is relevant to the proposal and strictly supported by the uploaded documents without inventing unsupported facts. Do NOT use markdown bolding or asterisks.
 
 Context:
 ${JSON.stringify(context, null, 2)}`;

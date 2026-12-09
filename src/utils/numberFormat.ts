@@ -49,7 +49,7 @@ export function parseIndianNumber(raw: string | number | null | undefined): numb
 }
 
 /**
- * Converts a BDT amount to Million BDT rounded strictly to 3 decimal places,
+ * Converts a BDT amount to Million BDT rounded strictly to 4 decimal places,
  * preserving negative signs with symmetric half-away-from-zero rounding.
  */
 export function bdtToMillionStr(bdtAmount: number | null | undefined): string {
@@ -60,32 +60,34 @@ export function bdtToMillionStr(bdtAmount: number | null | undefined): string {
 }
 
 /**
- * Formats a numeric Million BDT value to 3 decimal places with symmetric rounding.
+ * Formats a numeric Million BDT value to 4 decimal places with symmetric rounding.
  */
 export function formatMillionNumber(val: number | null | undefined): string {
   if (val === null || val === undefined || !Number.isFinite(val)) return '';
   const sign = val < 0 ? -1 : 1;
-  const rounded = sign * (Math.round((Math.abs(val) + Number.EPSILON) * 1000) / 1000);
+  const rounded = sign * (Math.round((Math.abs(val) + Number.EPSILON) * 10000) / 10000);
   const normalized = Object.is(rounded, -0) ? 0 : rounded;
-  return normalized.toFixed(3);
+  return normalized.toFixed(4);
 }
 
 /**
  * Formats a clean numeric Million BDT string (e.g. "0.50", "-0.05", "(0.05)", "0.50 Million")
- * to 3 decimal places, while preserving non-numeric labels (e.g. "N/A", "Nil", "-") untouched.
+ * to 4 decimal places, while preserving non-numeric labels (e.g. "N/A", "Nil", "-") untouched.
  */
 export function formatMillionString(raw: string | null | undefined): string {
   const s = (raw ?? '').trim();
   if (!s) return '';
 
-  const numOnly = s.match(/^(?:[-+\u2212\u2013]?\d+(?:,\d+)*(?:\.\d+)?|\(\d+(?:,\d+)*(?:\.\d+)?\))$/);
+  const numOnly = s.match(
+    /^(?:[-+\u2212\u2013]?(?:\d+(?:,\d+)*(?:\.\d+)?|\.\d+)|\((?:\d+(?:,\d+)*(?:\.\d+)?|\.\d+)\))$/
+  );
   if (numOnly) {
     const parsed = parseIndianNumber(s);
     if (parsed !== null) return formatMillionNumber(parsed);
   }
 
   const numWithSuffix = s.match(
-    /^([-+\u2212\u2013]?\d+(?:,\d+)*(?:\.\d+)?|\(\d+(?:,\d+)*(?:\.\d+)?\))(\s*(?:million|mn|m)\.?)$/i
+    /^([-+\u2212\u2013]?(?:\d+(?:,\d+)*(?:\.\d+)?|\.\d+)|\((?:\d+(?:,\d+)*(?:\.\d+)?|\.\d+)\))(\s*(?:million|mn|m)\.?)$/i
   );
   if (numWithSuffix) {
     const parsed = parseIndianNumber(numWithSuffix[1]);

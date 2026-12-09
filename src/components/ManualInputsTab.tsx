@@ -13,7 +13,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { IC_PLACEHOLDER_SPECS } from '../engines/icMemoEngine';
+import {
+  IC_PLACEHOLDER_SPECS,
+  isMillionPlaceholderCode,
+} from '../engines/icMemoEngine';
 import type {
   DocumentKey,
   DocumentUploadMeta,
@@ -23,6 +26,7 @@ import type {
   MemoTemplateRecord,
   ResolvedICMemo,
 } from '../types/memo';
+import { formatMillionString } from '../utils/numberFormat';
 import { TemplateManagerPanel } from './TemplateManagerPanel';
 import { ValidationPanel } from './ValidationPanel';
 
@@ -427,7 +431,13 @@ export const ManualInputsTab: React.FC<ManualInputsTabProps> = ({
                   type="text"
                   value={manualInputs.waiverAmount}
                   onChange={(e) => onManualChange('waiverAmount', e.target.value)}
-                  placeholder="e.g. 0.060"
+                  onBlur={(e) => {
+                    const formatted = formatMillionString(e.target.value);
+                    if (formatted !== manualInputs.waiverAmount) {
+                      onManualChange('waiverAmount', formatted);
+                    }
+                  }}
+                  placeholder="e.g. 0.0600"
                   className="w-full px-3 py-2 text-sm font-mono-tabular bg-white border border-slate-300 rounded-md focus:outline-none focus:border-emerald-700"
                 />
               </div>
@@ -440,7 +450,13 @@ export const ManualInputsTab: React.FC<ManualInputsTabProps> = ({
                   type="text"
                   value={manualInputs.settlementAmount}
                   onChange={(e) => onManualChange('settlementAmount', e.target.value)}
-                  placeholder="e.g. 0.220"
+                  onBlur={(e) => {
+                    const formatted = formatMillionString(e.target.value);
+                    if (formatted !== manualInputs.settlementAmount) {
+                      onManualChange('settlementAmount', formatted);
+                    }
+                  }}
+                  placeholder="e.g. 0.2200"
                   className="w-full px-3 py-2 text-sm font-mono-tabular bg-white border border-slate-300 rounded-md focus:outline-none focus:border-emerald-700"
                 />
               </div>
@@ -466,7 +482,13 @@ export const ManualInputsTab: React.FC<ManualInputsTabProps> = ({
                   type="text"
                   value={manualInputs.waiverRecClientBranch}
                   onChange={(e) => onManualChange('waiverRecClientBranch', e.target.value)}
-                  placeholder="e.g. 0.060"
+                  onBlur={(e) => {
+                    const formatted = formatMillionString(e.target.value);
+                    if (formatted !== manualInputs.waiverRecClientBranch) {
+                      onManualChange('waiverRecClientBranch', formatted);
+                    }
+                  }}
+                  placeholder="e.g. 0.0600"
                   className="w-full px-3 py-2 text-sm font-mono-tabular bg-white border border-slate-300 rounded-md focus:outline-none focus:border-emerald-700"
                 />
               </div>
@@ -479,7 +501,13 @@ export const ManualInputsTab: React.FC<ManualInputsTabProps> = ({
                   type="text"
                   value={manualInputs.waiverRecHO}
                   onChange={(e) => onManualChange('waiverRecHO', e.target.value)}
-                  placeholder="e.g. 0.060"
+                  onBlur={(e) => {
+                    const formatted = formatMillionString(e.target.value);
+                    if (formatted !== manualInputs.waiverRecHO) {
+                      onManualChange('waiverRecHO', formatted);
+                    }
+                  }}
+                  placeholder="e.g. 0.0600"
                   className="w-full px-3 py-2 text-sm font-mono-tabular bg-white border border-slate-300 rounded-md focus:outline-none focus:border-emerald-700"
                 />
               </div>
@@ -591,6 +619,17 @@ export const ManualInputsTab: React.FC<ManualInputsTabProps> = ({
                             type="text"
                             value={overrides[spec.code] !== undefined ? overrides[spec.code] : val}
                             onChange={(e) => onOverrideChange(spec.code, e.target.value)}
+                            onBlur={(e) => {
+                              if (
+                                isMillionPlaceholderCode(spec.code) &&
+                                overrides[spec.code] !== undefined
+                              ) {
+                                const formatted = formatMillionString(e.target.value);
+                                if (formatted !== overrides[spec.code]) {
+                                  onOverrideChange(spec.code, formatted);
+                                }
+                              }
+                            }}
                             placeholder={isCalc(spec.code) ? 'Auto-calculated' : 'Missing'}
                             className={`w-full px-2.5 py-1 text-sm font-mono-tabular rounded border focus:outline-none focus:border-emerald-700 ${
                               missing

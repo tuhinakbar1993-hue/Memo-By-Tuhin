@@ -1,6 +1,8 @@
 import React from 'react';
 import { AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { isMillionPlaceholderCode } from '../engines/icMemoEngine';
 import type { MissingFieldItem } from '../types/memo';
+import { formatMillionString } from '../utils/numberFormat';
 
 interface ValidationPanelProps {
   missingFields: MissingFieldItem[];
@@ -64,6 +66,14 @@ export const ValidationPanel: React.FC<ValidationPanelProps> = ({
                 type="text"
                 value={overrides[item.code] ?? ''}
                 onChange={(e) => onOverrideChange(item.code, e.target.value)}
+                onBlur={(e) => {
+                  if (isMillionPlaceholderCode(item.code) && overrides[item.code] !== undefined) {
+                    const formatted = formatMillionString(e.target.value);
+                    if (formatted !== (overrides[item.code] ?? '')) {
+                      onOverrideChange(item.code, formatted);
+                    }
+                  }
+                }}
                 placeholder={`Enter value for ${item.code}`}
                 className="w-full px-3 py-1.5 text-sm font-mono-tabular bg-white border border-slate-300 rounded-md focus:outline-none focus:border-emerald-700"
               />
